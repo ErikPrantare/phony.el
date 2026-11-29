@@ -987,6 +987,47 @@ If there is no parse, an error is thrown."
     (should-error (phony-test--evaluate "abc abcd"))
     (should-error (phony-test--evaluate "abcd a abc"))))
 
+(ert-deftest phony-parser-literal-normalizer-dictionary ()
+  "`phony-experimental-set-parser-literal-normalizer' for dictionaries."
+  (phony-test
+    (phony-experimental-set-parser-literal-normalizer #'downcase)
+    (phony-define-dictionary four
+      '(("AbCd" . 4)))
+
+    (phony-define-dictionary three
+      '(("aBc" . 3)))
+    (phony-defun x ((_four four) (? "aB") (_three three))
+      42)
+    (phony--export-all)
+    (should (phony-test--evaluate "aBCd Abc"))
+    (should (phony-test--evaluate "abcd AB abc"))
+
+    (should-error (phony-test--evaluate "ABc abCd"))
+    (should-error (phony-test--evaluate "aBCd A aBC"))))
+
+(ert-deftest phony-parser-literal-normalizer-update ()
+  "Using `phony-experimental-set-parser-literal-normalizer' updates parser."
+  (phony-test
+    (phony-define-dictionary four
+      '(("1234" . 4)))
+
+    (phony-define-dictionary three
+      '(("123" . 3)))
+    (phony-defun x ((_four four) (? "12") (_three three))
+      42)
+    (phony--export-all)
+
+    (should-error (phony-test--evaluate "abcd abc"))
+    (should-error (phony-test--evaluate "abcd ab abc"))
+
+    (phony-experimental-set-parser-literal-normalizer #'length)
+
+    (should (phony-test--evaluate "abcd abc"))
+    (should (phony-test--evaluate "abcd ab abc"))
+
+    (should-error (phony-test--evaluate "abc abcd"))
+    (should-error (phony-test--evaluate "abcd a abc"))))
+
 (ert-deftest phony-talon-export ()
   "The talon exporter exports with correct syntax."
   (unless (executable-find "python")
