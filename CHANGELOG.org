@@ -1,4 +1,4 @@
-* NEXT
+* 4.0.1 [2026-11-30 Mon]
 - Using ~phony-experimental-set-parser-literal-normalizer~ now
   automatically updates the behaviour of ~phony-evaluate~.
   Previously, the behaviour didn't update until the next export of the
