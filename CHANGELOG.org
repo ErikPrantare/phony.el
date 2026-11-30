@@ -1,3 +1,9 @@
+* 4.0.1 [2026-11-30 Mon]
+- Using ~phony-experimental-set-parser-literal-normalizer~ now
+  automatically updates the behaviour of ~phony-evaluate~.
+  Previously, the behaviour didn't update until the next export of the
+  grammar.
+
 * 4.0.0 [2026-11-23 Mon]
 - The ~:interactive~ parameter of ~phony-defun~ can now take a mode or
   a list of modes.  The rule will be interactive only if one of those

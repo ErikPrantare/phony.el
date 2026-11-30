@@ -27,7 +27,6 @@ With such a function defined, uttering "hello emacs" will display
 :CONTENTS:
 - [[#illustrative-example][Illustrative example]]
 - [[#contents][Contents]]
-- [[#supported-speech-recognition-backends][Supported speech recognition backends]]
 - [[#setup][Setup]]
 - [[#usage][Usage]]
   - [[#procedure-rules][Procedure rules]]
@@ -43,14 +42,6 @@ With such a function defined, uttering "hello emacs" will display
 - [[#pre-defined-rulesets][Pre-defined rulesets]]
 - [[#versioning-system][Versioning system]]
 :END:
-
-* Supported speech recognition backends
-:PROPERTIES:
-:CUSTOM_ID: supported-speech-recognition-backends
-:END:
-Phony currently only supports Talon for speech recognition.  If you
-want to help with adding support for a [[https://www.gnu.org/philosophy/free-sw.html][Free]] backend, get in contact
-through our matrix room [[https://matrix.to/#/#emacslisten:matrix.org][#emacslisten:matrix.org]].
 
 * Setup
 :PROPERTIES:

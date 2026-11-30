@@ -265,7 +265,8 @@ This includes `completion-at-point', `xref', and font-locking."
 
 Literals are compared with tokens by first normalizing both with
 NORMALIZER."
-  (setq phony-parser--literal-normalizer normalizer))
+  (setq phony-parser--literal-normalizer normalizer)
+  (cl-incf phony-parser--literal-normalizer-generation))
 
 (define-obsolete-function-alias
   'phony-experimental-evaluate

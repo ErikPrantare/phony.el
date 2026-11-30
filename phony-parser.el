@@ -221,6 +221,9 @@ are run on subsequent tokens and their results collected."
 
 Comparison is done on the normalized strings.")
 
+(defvar phony-parser--literal-normalizer-generation 0
+  "How many time `phony-parser--literal-normalizer' has been changed.")
+
 (defun phony-parser--accept (item)
   "Return a parser that only accepts ITEM.
 
@@ -604,7 +607,9 @@ length of ENTRIES."
     (lambda (utterance) `(,(phony--dictionary-name rule) ,utterance))
     (phony-parser--runtime-resolved-cached
      (lambda () (phony-parser--make-dictionary-parser rule))
-     (lambda () (phony--dictionary-generation rule))))))
+     (lambda ()
+       (+ phony-parser--literal-normalizer-generation
+          (phony--dictionary-generation rule)))))))
 
 (cl-defmethod phony-parser--parser ((rule phony--open-rule))
   "Return a parser matching any alternative of open RULE."
