@@ -48,6 +48,10 @@ This rule intends to capture parts of sentences."
   "A number."
   :default phony-stdlib-number)
 
+(phony-define-interface ordinal
+  "An ordinal."
+  :default phony-stdlib-ordinal)
+
 (phony-define-interface letter
   "A letter."
   :default phony-stdlib-letter)
@@ -225,6 +229,83 @@ NUMBER-STRING is parsed by `string-to-number'."
   :interactive nil
   :provides number
   (string-to-number number-string))
+
+(phony-define-dictionary phony-stdlib--ordinal-digit
+  "An ordinal between 0th and 9th."
+  '(("zeroth" . 0)
+    ("first" . 1)
+    ("second" . 2)
+    ("third" . 3)
+    ("fourth" . 4)
+    ("fifth" . 5)
+    ("sixth" . 6)
+    ("seventh" . 7)
+    ("eighth" . 8)
+    ("ninth" . 9)))
+
+(phony-define-dictionary phony-stdlib--ordinal-teens
+  "An ordinal between 10th and 19th."
+  '(("tenth" . 10)
+    ("eleventh" . 11)
+    ("twelfth" . 12)
+    ("thirteenth" . 13)
+    ("fourteenth" . 14)
+    ("fifteenth" . 15)
+    ("sixteenth" . 16)
+    ("seventeenth" . 17)
+    ("eighteenth" . 18)
+    ("nineteenth" . 19)))
+
+(phony-define-dictionary phony-stdlib--ordinal-tens
+  "An ordinal between 20th and 90th, with increments of 10."
+  '(("twentieth" . 20)
+    ("thirtieth" . 30)
+    ("fortieth" . 40)
+    ("fiftieth" . 50)
+    ("sixtieth" . 60)
+    ("seventieth" . 70)
+    ("eightieth" . 80)
+    ("ninetieth" . 90)))
+
+(phony-define-dictionary phony-stdlib--ordinal-scale
+  "A number 10^(3*n)th, or 100th."
+  '(("hundredth" . 100)
+    ("thousandth" . 1000)
+    ;; These could be simplified, but having 10^(3*9) for OCTillion
+    ;; would just be silly.  This would not be an issue with the long
+    ;; scale, which is widely accepted to be more elegant.
+    ("millionth" . ,(* 1000 (expt 10 (* 3 1))))
+    ("billionth" . ,(* 1000 (expt 10 (* 3 2))))
+    ("trillionth" . ,(* 1000 (expt 10 (* 3 3))))
+    ("quadrillionth" . ,(* 1000 (expt 10 (* 3 4))))
+    ("quintillionth" . ,(* 1000 (expt 10 (* 3 5))))
+    ("sextillionth" . ,(* 1000 (expt 10 (* 3 6))))
+    ("septillionth" . ,(* 1000 (expt 10 (* 3 7))))
+    ("octillionth" . ,(* 1000 (expt 10 (* 3 8))))
+    ("nonillionth" . ,(* 1000 (expt 10 (* 3 9))))
+    ("decillionth" . ,(* 1000 (expt 10 (* 3 10))))))
+
+(phony-define-dictionary phony-stdlib--ordinal-terminator
+  "An ordinal component that terminates an ordinal number."
+  (seq-mapcat
+   #'phony-dictionary-alist
+   '(phony-stdlib--ordinal-digit
+     phony-stdlib--ordinal-teens
+     phony-stdlib--ordinal-tens
+     phony-stdlib--ordinal-scale)))
+
+(phony-defun phony-stdlib-ordinal
+    ((* (? "and") (components phony-stdlib--number-component))
+     (? "and")
+     (terminal phony-stdlib--ordinal-terminator))
+  "An ordinal number.
+
+COMPONENTS is a sequence of ordinary number components, with TERMINAL
+the ordinal form ending the ordinal.  For example, \"two hundred
+thousand four hundred and fifty third\" parses into 200453."
+  :interactive nil
+  (phony-stdlib--parse-number
+   (append components (list terminal))))
 
 (phony-define-dictionary phony-stdlib-letter
   "A letter."

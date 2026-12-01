@@ -1,4 +1,6 @@
 * NEXT
+- Added ~ordinal~ to phony-stdlib for ordinal numbers like "first",
+  "fifth", "two hundred and fifth", and "thousand quadrillionth".
 - Fixed issue where the arguments passed to a rule were modified.
   This caused issues in Emacs 31, which unifies constants more
   aggressively during byte-compilation.
