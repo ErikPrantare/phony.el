@@ -206,6 +206,10 @@ defining commands.
   "twelve" (12), "one hundred one" (101), "five zero five" (505),
   "thousand three hundred thirty seven" (1337) and "one thousand and
   three hundred and thirty seven" (1337).
+- ~ordinal~ matches an ordinal.  Examples of ordinals are "fifth" (5)
+  "twelfth" (12), "one hundred first" (101), "five zero fifth" (505),
+  "thousand three hundred thirty seventh" (1337) and "one thousand and
+  three hundred and thirty seventh" (1337).
 - ~letter~ matches a letter.
 - ~non-alphanumeric-character~ matches a graphical character that is
   not a letter or digit.
