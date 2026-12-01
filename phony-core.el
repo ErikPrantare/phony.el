@@ -910,6 +910,7 @@ rule types.
   "Define an open rule from ARGUMENTS.
 
 See documentation of `phony-define-open-rule' for more information."
+  (setq arguments (copy-sequence arguments))
   (when-let* ((alternatives (plist-get arguments :alternatives)))
     (unless (and (listp alternatives) (not (eq (car alternatives) 'quote)))
       (error ":alternatives keyword argument must be an unquoted list"))
@@ -951,6 +952,7 @@ rule types.
   "Define an interface rule from ARGUMENTS.
 
 See `phony-define-interface' for documentation on interface rules."
+  (setq arguments (copy-sequence arguments))
   (when-let* ((default (map-elt arguments :default)))
     (unless (symbolp default)
       (error ":default keyword argument must be an unquoted symbol")))
@@ -1207,6 +1209,7 @@ If `phony-mode' is not enabled, this function does nothing."
   "Define a procedure rule from ARGUMENTS.
 
 See `phony-defun' for more information."
+  (setq arguments (copy-sequence arguments))
   (if (plist-member arguments :interactive)
       (progn (setf (plist-get arguments :interactive-p)
                    (ensure-list (plist-get arguments :interactive)))
