@@ -802,6 +802,13 @@ the utterances."
          #'vector
          (mapcar #'car (phony--dictionary-mapping dictionary)))))
 
+(defun phony--reachable-dictionaries (grammar)
+  "Return the dictionaries of GRAMMAR that can be part of a match."
+  (thread-last
+    (phony--get-rules grammar)
+    (seq-filter #'phony--dictionary-p)
+    (seq-filter #'phony--rule-reachable-p)))
+
 ;; TODO: Handle IO errors
 (defun phony--write-dictionaries-to-file (grammar)
   "Write dictionaries in GRAMMAR to dictionaries.json.
@@ -812,10 +819,7 @@ dictionaries."
   (with-temp-file (phony--output-directory "dictionaries.json")
     (json-insert
      (mapcar #'phony--prepare-dictionary-for-serialization
-             (thread-last
-               (phony--get-rules grammar)
-               (seq-filter #'phony--dictionary-p)
-               (seq-filter #'phony--rule-reachable-p))))))
+             (phony--reachable-dictionaries grammar)))))
 
 (defvar phony--dictionary-export-function #'phony--engine-export-dictionaries
   "Function called with a grammar to export its dictionaries.")
@@ -832,10 +836,7 @@ They go to the current engine's `phony-engine-update-dictionaries'."
             (not (eql (gethash (phony--dictionary-storage dictionary)
                                phony--sent-dictionary-generations)
                       (phony--dictionary-generation dictionary))))
-          (thread-last
-            (phony--get-rules grammar)
-            (seq-filter #'phony--dictionary-p)
-            (seq-filter #'phony--rule-reachable-p)))))
+          (phony--reachable-dictionaries grammar))))
     ;; After an export the table is empty, and the engine hears even
     ;; that there are no dictionaries.
     (when (or changed (hash-table-empty-p phony--sent-dictionary-generations))
@@ -1169,12 +1170,16 @@ change anything outside PATH.")
   "Send DICTIONARIES of the finalized GRAMMAR to ENGINE.
 DICTIONARIES are the reachable dictionaries whose entries changed since
 they were last sent: all of them after an export.  Use
-`phony-dictionary-alist' on their names for the entries."
+`phony-dictionary-entries' on their names for the entries."
   (ignore engine grammar dictionaries))
+
+(defun phony--obsolete-export-p ()
+  "Return non-nil if the obsolete `phony-export-function' is set."
+  (not (eq phony-export-function #'ignore)))
 
 (cl-defmethod phony-engine-update-dictionaries ((_engine (eql nil)) grammar _dictionaries)
   "Write GRAMMAR's dictionaries to file for the obsolete `phony-export-function'."
-  (unless (eq phony-export-function #'ignore)
+  (when (phony--obsolete-export-p)
     (phony--write-dictionaries-to-file grammar)))
 
 (cl-defgeneric phony-engine-sync-active-rules (engine grammar rules)
@@ -1185,7 +1190,7 @@ active.  This is called after an export and whenever that set changes."
 
 (cl-defmethod phony-engine-sync-active-rules ((_engine (eql nil)) _grammar rules)
   "Write RULES to file for the obsolete `phony-export-function'."
-  (unless (eq phony-export-function #'ignore)
+  (when (phony--obsolete-export-p)
     (phony--write-active-rules-to-file rules)))
 
 (defun phony--write-active-rules-to-file (rules)
@@ -1261,6 +1266,16 @@ signal `phony--grammar-error' and nothing is written."
     (phony-engine-write engine grammar path)
     grammar))
 
+(defconst phony--interactive-wrapper-format "phony-internal-generated--%s"
+  "Format of the names of the rules `phony--wrap-interactive-rules' adds.")
+
+(defun phony--interactive-wrapper (name grammar)
+  "Return the interactive rule forwarding to rule NAME in GRAMMAR, or nil."
+  (and-let* ((symbol (intern-soft (format phony--interactive-wrapper-format name)))
+             (wrapper (phony--get-rule symbol grammar))
+             ((phony--interactive-p wrapper)))
+    wrapper))
+
 (defun phony--wrap-interactive-rules (grammar)
   "Modify GRAMMAR to wrap interactive rules in forwarding rules.
 
@@ -1280,7 +1295,7 @@ The new rules inherit anchors and modules from the original rules."
 
       (phony--add-rule
        (phony--make-procedure-rule
-        :name (intern (format "phony-internal-generated--%s"
+        :name (intern (format phony--interactive-wrapper-format
                               (phony--name rule)))
         :properties (list :phony-wraps (phony--name rule))
         :pattern (phony-pattern--parse
@@ -1331,7 +1346,7 @@ If no rules are defined, this function does nothing."
           (display-warning 'phony "Grammar contains errors, not exporting")
         (cancel-function-timers #'phony--sync-state)
         (run-with-idle-timer 0.1 t #'phony--sync-state)
-        (if (not (eq phony-export-function #'ignore))
+        (if (phony--obsolete-export-p)
             (progn
               (unless phony--warned-about-deprecated-backend
                 (display-warning
@@ -1636,13 +1651,16 @@ Whenever a module is defined with `phony-module', it is added to this
 dictionary."
   '())
 
-(defun phony--active-rules (grammar)
-  "Return the reachable rules of GRAMMAR that are active and not global."
+(phony-ag--define-synthesized phony--switchable-rules (grammar)
+  "Return the reachable rules of GRAMMAR that are not always active."
   (thread-last
     (phony--get-rules grammar)
-    (seq-filter #'phony--rule-active-p)
     (seq-filter #'phony--rule-reachable-p)
     (seq-remove #'phony--rule-always-active-p)))
+
+(defun phony--active-rules (grammar)
+  "Return the reachable rules of GRAMMAR that are active and not global."
+  (seq-filter #'phony--rule-active-p (phony--switchable-rules grammar)))
 
 (defun phony--sync-state ()
   "Tell the engine which rules are active, if that changed."
@@ -1727,7 +1745,9 @@ signaled."
 (defun phony-rule-property (name property)
   "Return PROPERTY of the rule named NAME.
 Properties are given with the :properties keyword argument of
-`phony-defun' and the other rule defining forms."
+`phony-defun' and the other rule defining forms.  NAME is looked up in
+the current definitions, then the exported grammar; engines reading a
+grammar they were given use `phony-rule-properties'."
   (when-let* ((rule (or (phony--get-rule name phony--default-grammar)
                         (phony--get-rule name phony--exported-grammar))))
     (plist-get (phony--rule-properties rule) property)))

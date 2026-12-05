@@ -1126,14 +1126,20 @@ If there is no parse, an error is thrown."
 (cl-defmethod phony-engine-diagnostics ((_engine (eql phony-test-engine)) _grammar)
   phony-test--engine-diagnostics)
 
+(defmacro phony-test-with-engine-exports (&rest body)
+  "Evaluate BODY as `phony-test' does, with dictionaries sent to the engine."
+  (declare (indent 0))
+  `(phony-test
+     (let ((phony--dictionary-export-function #'phony--engine-export-dictionaries)
+           (phony--sent-dictionary-generations (make-hash-table :test 'eq))
+           (phony--synced-active-rules 'unsynced))
+       ,@body)))
+
 (defmacro phony-test-with-engine (&rest body)
   "Evaluate BODY as `phony-test' does, with the test engine and `phony-mode'."
   (declare (indent 0))
-  `(phony-test
+  `(phony-test-with-engine-exports
      (let ((phony-recognition-engine 'phony-test-engine)
-           (phony--dictionary-export-function #'phony--engine-export-dictionaries)
-           (phony--sent-dictionary-generations (make-hash-table :test 'eq))
-           (phony--synced-active-rules 'unsynced)
            (phony-test--engine-calls nil)
            (phony-test--engine-diagnostics nil))
        (phony-mode 1)
@@ -1176,12 +1182,9 @@ If there is no parse, an error is thrown."
 
 (ert-deftest phony-obsolete-export-function-still-writes-files ()
   "With `phony-export-function' and no engine, dictionaries and active rules are written."
-  (phony-test
+  (phony-test-with-engine-exports
     (let* ((phony-output-directory (make-temp-file "phony-output" t))
            (phony-export-function #'ignore)
-           (phony--dictionary-export-function #'phony--engine-export-dictionaries)
-           (phony--sent-dictionary-generations (make-hash-table :test 'eq))
-           (phony--synced-active-rules 'unsynced)
            (phony-recognition-engine nil))
       (unwind-protect
           (with-suppressed-warnings ((obsolete phony-export-function))
