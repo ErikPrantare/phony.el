@@ -209,6 +209,10 @@ are run on subsequent tokens and their results collected."
   "Return the empty parser."
   phony-parser--empty-parser)
 
+(defvaralias 'phony-parse-normalize-function 'phony-parser--literal-normalizer
+  "Function normalizing words of utterances, literals and dictionary keys.
+Bind it around `phony-parse', for example to `downcase'.")
+
 (defvar phony-parser--literal-normalizer #'identity
   "Function for normalizing tokens and literals.
 

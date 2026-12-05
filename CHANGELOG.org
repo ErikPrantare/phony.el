@@ -23,6 +23,8 @@
   ~phony-mode~; ~phony-evaluate-ast~ evaluates a parse against it.
 - ~phony-parse-follows-function~ says which command may follow which
   in one utterance.
+- ~phony-parse-normalize-function~ normalizes words before parsing
+  compares them, for example to ignore case.
 
 * 4.1.0 [2026-12-01 Tue]
 - Added ~ordinal~ to phony-stdlib for ordinal numbers like "first",

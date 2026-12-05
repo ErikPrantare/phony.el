@@ -277,7 +277,8 @@ rule behind a parse in a custom ~phony-ast-evaluation-function~.
 ~phony-current-grammar~ gives a grammar to parse against without
 ~phony-mode~, and ~phony-evaluate-ast~ evaluates a parse against it.
 ~phony-parse-follows-function~ limits which commands may follow which
-in one utterance.
+in one utterance, and ~phony-parse-normalize-function~ normalizes words
+before they are compared.
 To say a literal differently without redefining its rule, add it to
 ~phony-spoken-forms~.
 

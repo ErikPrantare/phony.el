@@ -1447,6 +1447,16 @@ If there is no parse, an error is thrown."
         (should (phony-parse "extra" grammar)))
       (should-not (phony-parse "extra" grammar)))))
 
+(ert-deftest phony-parse-normalize-function ()
+  "`phony-parse-normalize-function' lets other spellings match."
+  (phony-test
+    (phony-define-dictionary friend '(("Bob" . "B")))
+    (phony-defun greet ("Greet" friend) friend)
+    (phony--export-all)
+    (should-error (phony-test--evaluate "greet bob"))
+    (let ((phony-parse-normalize-function #'downcase))
+      (should (equal (phony-test--evaluate "greet bob") "B")))))
+
 (ert-deftest phony-parse-follows-function ()
   "Only the commands the follows function allows chain."
   (phony-test
