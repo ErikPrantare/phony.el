@@ -650,8 +650,6 @@ This function must be invoked every time a rule is declared."
   (unless (phony--rule-module rule)
     (setf (phony--rule-module rule) (phony--current-module)))
   (setf (phony--rule-file-name rule) (phony--current-file-name))
-  (when (eq grammar phony--default-grammar)
-    (cl-incf phony--definitions-tick))
   (puthash (phony--rule-name rule)
            rule
            (phony--grammar-rules grammar)))
@@ -730,6 +728,7 @@ interface sugar to the form used internally."
     (unless (symbolp module)
       (error ":module keyword argument must be a symbol")))
 
+  (cl-incf phony--definitions-tick)
   (phony--add-rule (apply constructor parameters)
                    phony--default-grammar))
 
@@ -1279,6 +1278,12 @@ or a directory.  Warnings are displayed; errors in the grammar signal
              ((phony--interactive-p wrapper)))
     wrapper))
 
+(defun phony--command-name (rule)
+  "Return the name of the rule RULE stands for as a command.
+That is the rule an interactive wrapper forwards to, or RULE itself."
+  (or (plist-get (phony--rule-properties rule) :phony-wraps)
+      (phony--rule-name rule)))
+
 (defun phony--wrap-interactive-rules (grammar)
   "Modify GRAMMAR to wrap interactive rules in forwarding rules.
 
@@ -1331,12 +1336,12 @@ Dictionaries are shared with the definitions, so it sees their updates.
 The result must not be mutated."
   (let ((key (cons phony--definitions-tick (copy-sequence modules))))
     (or (cdr (assoc key phony--current-grammars))
-        (let ((phony--default-grammar (phony--copy-grammar phony--default-grammar)))
+        (let ((copy (phony--copy-grammar phony--default-grammar)))
           (dolist (name modules)
-            (let ((module (phony--get-module name phony--default-grammar)))
+            (let ((module (phony--get-module name copy)))
               (cl-assert module nil "No module named %s" name)
               (setf (phony--module-enabled-p module) t)))
-          (let ((grammar (phony--finalize-grammar)))
+          (let ((grammar (phony--finalize-grammar copy)))
             (setq phony--current-grammars
                   (cons (cons key grammar)
                         (seq-filter (lambda (entry)
@@ -1344,13 +1349,13 @@ The result must not be mutated."
                                     phony--current-grammars)))
             grammar)))))
 
-(defun phony--finalize-grammar ()
-  "Return copy of `phony--default-grammar'.
+(defun phony--finalize-grammar (&optional grammar)
+  "Return GRAMMAR finalized, by default a copy of `phony--default-grammar'.
 
-The returned grammar should not be mutated.  The attribute grammar has
-been initialized on it."
+GRAMMAR is changed.  The returned grammar should not be mutated.  The
+attribute grammar has been initialized on it."
   (let ((grammar
-         (phony--copy-grammar phony--default-grammar)))
+         (or grammar (phony--copy-grammar phony--default-grammar))))
     (phony--wrap-interactive-rules grammar)
     (phony-ag--initialize grammar)
     grammar))
@@ -1719,19 +1724,20 @@ Evaluation is done with reference to GRAMMAR, or
         (apply (phony--procedure-rule-function rule)
                (seq-map evaluate arguments)))
        ((phony--open-rule-p rule)
-        (phony--evaluate-ast (cadr ast) grammar))
+        (funcall evaluate (cadr ast)))
        (t (error "Failed to evaluate AST: %S" ast))))))
 
 (defun phony-parse-with-costs (utterance &optional grammar)
   "Return every parse of UTTERANCE with its cost, as `phony-parse' orders them.
 Each is (PARSE . COST), COST the number of words PARSE takes as free text."
-  (phony-parser--parse-utterance utterance grammar t))
+  (phony-parser--parse-utterance utterance grammar))
 
-(defun phony-evaluate-ast (ast &optional grammar)
+(defalias 'phony-evaluate-ast #'phony--evaluate-ast
   "Evaluate AST, one command of a parse from `phony-parse'.
 Return the value of its rule's body.  Rules are looked up in GRAMMAR, a
-finalized grammar, or the most recently exported one."
-  (phony--evaluate-ast ast grammar))
+finalized grammar, or the most recently exported one.
+
+\(fn AST &optional GRAMMAR)")
 
 (defun phony-parse (utterance &optional grammar)
   "Return every parse of UTTERANCE, lowest cost first.
@@ -1745,7 +1751,7 @@ command, so that the earlier defined rule wins a tie.
 
 Rules are taken from GRAMMAR, a finalized grammar, or the most recently
 exported one."
-  (phony-parser--parse-utterance utterance grammar))
+  (mapcar #'car (phony-parse-with-costs utterance grammar)))
 
 (defun phony-evaluate (utterance &optional default)
   "Evaluate UTTERANCE against the current grammar.
@@ -1814,9 +1820,7 @@ phony generates to forward to it.  Rules are looked up in GRAMMAR, or
 the most recently exported one."
   (when-let* ((rule (and (consp ast)
                          (phony--get-rule (car ast) (or grammar phony--exported-grammar)))))
-    (if-let* ((wrapped (plist-get (phony--rule-properties rule) :phony-wraps)))
-        (or (phony-ast-rule (cadr ast) grammar) wrapped)
-      (car ast))))
+    (phony--command-name rule)))
 
 (defun phony-rule-property (name property)
   "Return PROPERTY of the rule named NAME, given with :properties.
