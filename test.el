@@ -1353,13 +1353,14 @@ If there is no parse, an error is thrown."
   (phony-test
     (defalias 'phony-test--normalizer #'identity)
     (phony-experimental-set-parser-literal-normalizer 'phony-test--normalizer)
+    (phony-define-dictionary color '(("Red" . red)))
     (phony-defun a "Alpha" 'a)
-    (phony-defun b "Bravo" 'b)
-    (phony-defun c "Charlie" 'c)
-    (phony-defun d "Delta" 'd)
+    (phony-defun paint ("paint" (c color)) c)
     (phony--export-all)
     (should-error (phony-test--evaluate "alpha"))
+    (should-error (phony-test--evaluate "paint red"))
     (defalias 'phony-test--normalizer #'downcase)
-    (should (eq (phony-test--evaluate "alpha") 'a))))
+    (should (eq (phony-test--evaluate "alpha") 'a))
+    (should (eq (phony-test--evaluate "paint red") 'red))))
 
 ;;; test.el ends here
