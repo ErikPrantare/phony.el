@@ -109,8 +109,14 @@
 LITERAL is a string literal of a procedure rule's pattern.  Renaming it
 here changes how it is said without redefining the rule: both the parser
 and the exported grammar use SPOKEN.  The value a pattern produces is
-still LITERAL."
+still LITERAL.  After setting it other than through customize, call
+`phony-request-export' so the engine hears SPOKEN too."
   :type '(alist :key-type string :value-type string)
+  :initialize #'custom-initialize-default
+  :set (lambda (symbol value)
+         (set-default symbol value)
+         (when (fboundp 'phony-request-export)
+           (phony-request-export)))
   :group 'phony)
 
 (defun phony-spoken-form (literal)

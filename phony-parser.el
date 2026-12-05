@@ -518,7 +518,7 @@ The parse is the literal itself, not its spoken form."
      (lambda (_spoken) string)
      (phony-parser--runtime-resolved-cached
       (lambda () (phony-parser--literal (phony-spoken-form string)))
-      (lambda () phony-spoken-forms)))))
+      (lambda () (phony-spoken-form string))))))
 
 (cl-defmethod phony-parser--parser ((sequence phony-pattern--sequence))
   "Return a parser matching each pattern of SEQUENCE in order."
@@ -670,9 +670,11 @@ When nil, any command may follow any other.
 Parsers are made once for each function, so bind it to a function whose
 answers do not change, not to one that reads a variable.")
 
-(defun phony-parser--chain (rules follows)
+(defun phony-parser--chain (rules follows ending)
   "Return a parser matching commands of RULES as FOLLOWS allows.
-FOLLOWS is a `phony-parse-follows-function'."
+FOLLOWS is a `phony-parse-follows-function'.  ENDING, a parser of a
+list of commands that FOLLOWS is not asked about, may end the chain
+after any command."
   (let ((parsers (mapcar (lambda (rule)
                            (cons (or (plist-get (phony--rule-properties rule) :phony-wraps)
                                      (phony--rule-name rule))
@@ -688,6 +690,7 @@ FOLLOWS is a `phony-parse-follows-function'."
            (append
             (and (or (null previous) (funcall follows previous nil))
                  (list (phony-parser--return nil)))
+            (list ending)
             (mapcar (pcase-lambda (`(,name . ,parser))
                       (phony-parser--bind
                        parser
@@ -732,26 +735,26 @@ FOLLOWS, if non-nil, is a `phony-parse-follows-function'."
     (cl-flet ((from-alternatives (rules)
                 (phony-parser--alternative
                  (seq-map #'phony-parser--parser rules))))
-      (phony-parser--alternative
-       (list
-        (phony-parser--map
-         #'list
-         (from-alternatives lonely-anchor))
-        (phony-parser--lift
-         #'append
-         (phony-parser--optional
+      (let ((last (phony-parser--map #'list (from-alternatives last-anchor))))
+        (phony-parser--alternative
+         (list
           (phony-parser--map
            #'list
-           (from-alternatives first-anchor)))
-         (if follows
-             (phony-parser--chain no-anchor follows)
-           (phony-parser--zero-or-more
-            (phony-parser--alternative
-             (seq-map #'phony-parser--parser no-anchor))))
-         (phony-parser--optional
-          (phony-parser--map
-           #'list
-           (from-alternatives last-anchor)))))))))
+           (from-alternatives lonely-anchor))
+          (phony-parser--lift
+           #'append
+           (phony-parser--optional
+            (phony-parser--map
+             #'list
+             (from-alternatives first-anchor)))
+           (if follows
+               (phony-parser--chain no-anchor follows last)
+             (phony-parser--lift
+              #'append
+              (phony-parser--zero-or-more
+               (phony-parser--alternative
+                (seq-map #'phony-parser--parser no-anchor)))
+              (phony-parser--optional last))))))))))
 
 (defvar phony-parser--last-environment nil
   "What the cached parses and wants of the last parse depended on.")
@@ -770,12 +773,20 @@ FOLLOWS, if non-nil, is a `phony-parse-follows-function'."
     (seq-filter #'phony--dictionary-p)
     (seq-filter #'phony--rule-reachable-p)))
 
+(phony-ag--define-synthesized phony-parser--rule-order (grammar)
+  "Return a table from the names of the rules of GRAMMAR to their place."
+  (let ((order (make-hash-table :test 'eq))
+        (index 0))
+    (dolist (rule (phony--get-rules grammar))
+      (puthash (phony--rule-name rule) (cl-incf index) order))
+    order))
+
 (defun phony-parser--environment (grammar)
   "Return what parsing GRAMMAR depends on besides the utterance.
 Cached parses and wants are kept until this changes."
   (list grammar
         (indirect-function phony-parser--literal-normalizer)
-        phony-spoken-forms
+        (copy-tree phony-spoken-forms)
         (mapcar #'phony--dictionary-generation (phony-parser--dictionaries grammar))
         (mapcar (lambda (rule) (and (phony--rule-active-p rule) t))
                 (phony-parser--moded-rules grammar))))
@@ -795,10 +806,7 @@ ordered by the definition order of their commands' rules.  See
     (unless (equal environment phony-parser--last-environment)
       (setq phony-parser--last-environment environment)
       (cl-incf phony-parser--current-generation)))
-  (let ((order (make-hash-table :test 'eq))
-        (index 0))
-    (dolist (rule (phony--get-rules grammar))
-      (puthash (phony--rule-name rule) (cl-incf index) order))
+  (let ((order (phony-parser--rule-order grammar)))
     (cl-flet ((rank (parse)
                 (cons (cdr parse)
                       (mapcar (lambda (ast) (gethash (car-safe ast) order 0))

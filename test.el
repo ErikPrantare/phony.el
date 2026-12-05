@@ -1293,7 +1293,8 @@ If there is no parse, an error is thrown."
     (let* ((ast (car (car (phony-parse "paint red"))))
            (rule (phony-ast-rule ast)))
       (should (eq rule 'paint))
-      (should (eq (phony-rule-property rule :kind) 'action)))
+      (should (eq (phony-rule-property rule :kind) 'action))
+      (should-not (phony-ast-rule ast (phony--make-grammar))))
     (should-error (eval '(phony-defun bad "bad" :properties (:odd) t) t))))
 
 (ert-deftest phony-parse-ties-by-definition-order ()
@@ -1318,8 +1319,22 @@ If there is no parse, an error is thrown."
     (should (equal (phony-test--evaluate "hello world") "hello"))
     (let ((phony-spoken-forms '(("hello" . "hi there"))))
       (should (equal (phony-test--evaluate "hi there world") "hello"))
-      (should-error (phony-test--evaluate "hello world")))
+      (should-error (phony-test--evaluate "hello world"))
+      (setf (alist-get "hello" phony-spoken-forms nil nil #'equal) "hey")
+      (should (equal (phony-test--evaluate "hey world") "hello")))
     (should (equal (phony-test--evaluate "hello world") "hello"))))
+
+(ert-deftest phony-spoken-forms-customized-exports ()
+  "Customizing `phony-spoken-forms' exports the grammar again."
+  (phony-test
+    (let* ((exported nil)
+           (phony-export-function (lambda (grammar) (push grammar exported)))
+           (phony-spoken-forms nil))
+      (phony-defun greet "hello" t)
+      (phony-mode 1)
+      (setq exported nil)
+      (customize-set-variable 'phony-spoken-forms '(("hello" . "hi")))
+      (should exported))))
 
 (ert-deftest phony-no-parse-function ()
   "`phony-evaluate-as-event' hands utterances without a parse to the hook."
@@ -1373,7 +1388,10 @@ If there is no parse, an error is thrown."
                      'red))
       (phony-dictionary-put "blue" 'color 'blue)
       (should (eq grammar (phony-current-grammar '(tools))))
-      (should (phony-parse "paint blue" grammar)))
+      (should (phony-parse "paint blue" grammar))
+      (phony--export-all)
+      (should (eq grammar (phony-current-grammar '(tools)))))
+    (should-error (phony-current-grammar '(no-such-module)))
     (phony-defun wipe "wipe" :interactive t :module tools 'wiped)
     (should (phony-parse "wipe" (phony-current-grammar '(tools))))))
 
@@ -1453,5 +1471,29 @@ If there is no parse, an error is thrown."
         (should-not (phony-parse "a then" grammar))
         (should (equal (mapcar rules (phony-parse "a then b" grammar))
                        '((word-a sep word-b))))))))
+
+(ert-deftest phony-parse-follows-function-allows-end-anchors ()
+  "A command that may not end the utterance may precede an end-anchored one."
+  (phony-test
+    (phony-defun word-a "a" :interactive t 'a)
+    (phony-defun stop "stop" :interactive t :anchor-end t 'stop)
+    (let ((grammar (phony-current-grammar))
+          (phony-parse-follows-function
+           (lambda (previous next) (or (not (eq previous 'word-a)) next))))
+      (should-not (phony-parse "a" grammar))
+      (should (equal (mapcar (lambda (ast) (phony-ast-rule ast grammar))
+                             (car (phony-parse "a stop" grammar)))
+                     '(word-a stop))))))
+
+(ert-deftest phony-evaluate-ast-keeps-exports ()
+  "An export while evaluating an AST is the grammar parsed against after."
+  (phony-test
+    (phony-define-module extra)
+    (phony-defun enable "enable extra" :interactive t (phony-enable-module 'extra))
+    (phony-defun extra-command "extra" :interactive t :module extra 'extra)
+    (phony-mode 1)
+    (should-not (phony-parse "extra"))
+    (phony-evaluate-ast (car (car (phony-parse "enable extra"))) phony--exported-grammar)
+    (should (phony-parse "extra"))))
 
 ;;; test.el ends here

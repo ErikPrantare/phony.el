@@ -650,7 +650,8 @@ This function must be invoked every time a rule is declared."
   (unless (phony--rule-module rule)
     (setf (phony--rule-module rule) (phony--current-module)))
   (setf (phony--rule-file-name rule) (phony--current-file-name))
-  (cl-incf phony--definitions-tick)
+  (when (eq grammar phony--default-grammar)
+    (cl-incf phony--definitions-tick))
   (puthash (phony--rule-name rule)
            rule
            (phony--grammar-rules grammar)))
@@ -1328,13 +1329,13 @@ not they are.  Unlike the exported grammar this does not need
 `phony-mode', and it is made again only when definitions change.
 Dictionaries are shared with the definitions, so it sees their updates.
 The result must not be mutated."
-  (let ((key (cons phony--definitions-tick modules)))
+  (let ((key (cons phony--definitions-tick (copy-sequence modules))))
     (or (cdr (assoc key phony--current-grammars))
-        ;; Finalizing adds rules to the copy, which must not count.
-        (let ((phony--default-grammar (phony--copy-grammar phony--default-grammar))
-              (phony--definitions-tick phony--definitions-tick))
+        (let ((phony--default-grammar (phony--copy-grammar phony--default-grammar)))
           (dolist (name modules)
-            (setf (phony--module-enabled-p (phony--get-module name phony--default-grammar)) t))
+            (let ((module (phony--get-module name phony--default-grammar)))
+              (cl-assert module nil "No module named %s" name)
+              (setf (phony--module-enabled-p module) t)))
           (let ((grammar (phony--finalize-grammar)))
             (setq phony--current-grammars
                   (cons (cons key grammar)
@@ -1698,27 +1699,27 @@ dictionary."
       (setq phony--synced-active-rules names)
       (phony--call-engine #'phony-engine-sync-active-rules grammar active-rules))))
 
-(defun phony--evaluate-ast (ast)
+(defun phony--evaluate-ast (ast &optional grammar)
   "Evaluate AST constructed from an utterance.
 
-Evaluation is done with reference to `phony--exported-grammar'."
+Evaluation is done with reference to GRAMMAR, or
+`phony--exported-grammar' if it is nil."
   (if (atom ast)
       ast
     (let* ((type (car ast))
            (arguments (cdr ast))
-           (rule (phony--get-rule type phony--exported-grammar)))
+           (rule (phony--get-rule type (or grammar phony--exported-grammar)))
+           (evaluate (lambda (ast) (phony--evaluate-ast ast grammar))))
       (cond
        ((eq type 'list)
-        (seq-map #'phony--evaluate-ast
-                 arguments))
+        (seq-map evaluate arguments))
        ((phony--dictionary-p rule)
         (phony-dictionary-get (car arguments) type))
        ((phony--procedure-rule-p rule)
         (apply (phony--procedure-rule-function rule)
-               (seq-map #'phony--evaluate-ast
-                        arguments)))
+               (seq-map evaluate arguments)))
        ((phony--open-rule-p rule)
-        (phony--evaluate-ast (cadr ast)))
+        (phony--evaluate-ast (cadr ast) grammar))
        (t (error "Failed to evaluate AST: %S" ast))))))
 
 (defun phony-parse-with-costs (utterance &optional grammar)
@@ -1730,8 +1731,7 @@ Each is (PARSE . COST), COST the number of words PARSE takes as free text."
   "Evaluate AST, one command of a parse from `phony-parse'.
 Return the value of its rule's body.  Rules are looked up in GRAMMAR, a
 finalized grammar, or the most recently exported one."
-  (let ((phony--exported-grammar (or grammar phony--exported-grammar)))
-    (phony--evaluate-ast ast)))
+  (phony--evaluate-ast ast grammar))
 
 (defun phony-parse (utterance &optional grammar)
   "Return every parse of UTTERANCE, lowest cost first.
@@ -1812,11 +1812,11 @@ AST is as `phony-ast-evaluation-function' receives it.  For the match of
 an interactive rule, this is that rule's name, not the name of the rule
 phony generates to forward to it.  Rules are looked up in GRAMMAR, or
 the most recently exported one."
-  (when (consp ast)
-    (let ((rule (phony--get-rule (car ast) (or grammar phony--exported-grammar))))
-      (if-let* ((wrapped (and rule (plist-get (phony--rule-properties rule) :phony-wraps))))
-          (or (phony-ast-rule (cadr ast) grammar) wrapped)
-        (car ast)))))
+  (when-let* ((rule (and (consp ast)
+                         (phony--get-rule (car ast) (or grammar phony--exported-grammar)))))
+    (if-let* ((wrapped (plist-get (phony--rule-properties rule) :phony-wraps)))
+        (or (phony-ast-rule (cadr ast) grammar) wrapped)
+      (car ast))))
 
 (defun phony-rule-property (name property)
   "Return PROPERTY of the rule named NAME, given with :properties.
