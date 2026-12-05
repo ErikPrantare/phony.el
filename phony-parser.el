@@ -667,8 +667,7 @@ PREVIOUS is nil for the first command and NEXT nil for the end of the
 utterance.  Rules anchored to the beginning or end are not asked about.
 When nil, any command may follow any other.
 
-Parsers are made once for each function, so bind it to a function whose
-answers do not change, not to one that reads a variable.")
+Parsers are cached per function, so its answers must not change.")
 
 (defun phony-parser--chain (rules follows ending)
   "Return a parser matching commands of RULES as FOLLOWS allows.
@@ -800,8 +799,7 @@ Rules are taken from GRAMMAR or `phony--exported-grammar' if it is nil
 or not given.  GRAMMAR must be a finalized grammar.
 
 The parses are ordered from lowest cost to highest.  The cost is equal
-to the number of words parsed as free text.  Parses of the same cost are
-ordered by the definition order of their commands' rules.  See
+to the number of words parsed as free text; ties are ordered as in
 `phony-parse'.  Each parse is (PARSE . COST)."
   (setq grammar (or grammar phony--exported-grammar))
   (let ((environment (phony-parser--environment grammar)))
@@ -816,7 +814,6 @@ ordered by the definition order of their commands' rules.  See
                    (phony-parser--parse
                     (phony-parser--utterance-parser grammar)
                     (string-split utterance))))
-         ;; Each rank is computed once, not once per comparison.
          (ranked (mapcar (lambda (parse)
                            (cons (cons (cdr parse)
                                        (mapcar (lambda (ast) (gethash (car-safe ast) order 0))

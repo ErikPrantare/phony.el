@@ -19,9 +19,8 @@
 - ~phony-spoken-forms~ renames literals without redefining rules.
 - ~phony-no-parse-function~ decides what happens to an utterance
   without a parse.
-- ~phony-current-grammar~ returns the grammar of the current
-  definitions without ~phony-mode~, optionally with modules taken as
-  enabled; ~phony-evaluate-ast~ evaluates a parse against it.
+- ~phony-current-grammar~ returns a grammar to parse against without
+  ~phony-mode~; ~phony-evaluate-ast~ evaluates a parse against it.
 - ~phony-parse-follows-function~ says which command may follow which
   in one utterance.
 

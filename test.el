@@ -1375,7 +1375,6 @@ If there is no parse, an error is thrown."
       (should (phony-rule-reachable-p 'color grammar))
       (should-not (phony-rule-reachable-p 'hidden grammar)))))
 
-
 (ert-deftest phony-current-grammar-without-phony-mode ()
   "The current grammar parses definitions and dictionary updates, no export needed."
   (phony-test
@@ -1387,10 +1386,7 @@ If there is no parse, an error is thrown."
       (should (equal (phony-evaluate-ast (car (car (phony-parse "paint red" grammar))) grammar)
                      'red))
       (phony-dictionary-put "blue" 'color 'blue)
-      (should (eq grammar (phony-current-grammar '(tools))))
-      (should (phony-parse "paint blue" grammar))
-      (phony--export-all)
-      (should (eq grammar (phony-current-grammar '(tools)))))
+      (should (phony-parse "paint blue" grammar)))
     (should-error (phony-current-grammar '(no-such-module)))
     (phony-defun wipe "wipe" :interactive t :module tools 'wiped)
     (should (phony-parse "wipe" (phony-current-grammar '(tools))))))

@@ -1279,8 +1279,7 @@ or a directory.  Warnings are displayed; errors in the grammar signal
     wrapper))
 
 (defun phony--command-name (rule)
-  "Return the name of the rule RULE stands for as a command.
-That is the rule an interactive wrapper forwards to, or RULE itself."
+  "Return the name of RULE, or of the rule it forwards to if a wrapper."
   (or (plist-get (phony--rule-properties rule) :phony-wraps)
       (phony--rule-name rule)))
 
@@ -1329,11 +1328,10 @@ The new rules inherit anchors and modules from the original rules."
 
 (defun phony-current-grammar (&optional modules)
   "Return the finalized grammar of the current definitions.
-The modules named in the list MODULES are taken as enabled, whether or
-not they are.  Unlike the exported grammar this does not need
-`phony-mode', and it is made again only when definitions change.
-Dictionaries are shared with the definitions, so it sees their updates.
-The result must not be mutated."
+The modules in the list MODULES are taken as enabled.  Unlike the
+exported grammar this does not need `phony-mode'.  It shares the
+definitions' dictionaries, so it sees their updates.  The result must
+not be mutated."
   (let ((key (cons phony--definitions-tick (copy-sequence modules))))
     (or (cdr (assoc key phony--current-grammars))
         (let ((copy (phony--copy-grammar phony--default-grammar)))
@@ -1743,11 +1741,9 @@ finalized grammar, or the most recently exported one.
   "Return every parse of UTTERANCE, lowest cost first.
 
 A parse is a list of ASTs, one for each command in UTTERANCE, as
-`phony-ast-evaluation-function' receives them.  The cost of a parse is
-the number of words it takes as free text (`phony--builtin-word' and
-`phony--builtin-phrase').  Parses of the same cost are ordered by the
-definition order of the rules of their commands, compared command by
-command, so that the earlier defined rule wins a tie.
+`phony-ast-evaluation-function' receives them.  Its cost is the number
+of words it takes as free text.  Ties go to the parse whose commands'
+rules were defined first, compared command by command.
 
 Rules are taken from GRAMMAR, a finalized grammar, or the most recently
 exported one."
@@ -1762,9 +1758,7 @@ is evaluated in turn.  The return value of this function is a list
 containing the return values from evaluating the expressions.
 
 If the parsing of UTTERANCE is ambiguous, this function picks the first
-parse of `phony-parse': the one containing the fewest number of
-free-text words, and among those the one whose commands' rules were
-defined first.
+parse of `phony-parse'.
 
 If there is no possible parse of UTTERANCE then nil is returned, or
 DEFAULT if it is provided.
@@ -1814,10 +1808,9 @@ is called with it, which by default signals a `user-error'."
 (defun phony-ast-rule (ast &optional grammar)
   "Return the name of the rule AST is a match of, or nil.
 
-AST is as `phony-ast-evaluation-function' receives it.  For the match of
-an interactive rule, this is that rule's name, not the name of the rule
-phony generates to forward to it.  Rules are looked up in GRAMMAR, or
-the most recently exported one."
+AST is as `phony-ast-evaluation-function' receives it.  An interactive
+rule's match names that rule, not its generated wrapper.  Rules are
+looked up in GRAMMAR, or the most recently exported one."
   (when-let* ((rule (and (consp ast)
                          (phony--get-rule (car ast) (or grammar phony--exported-grammar)))))
     (phony--command-name rule)))

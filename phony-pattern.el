@@ -106,11 +106,10 @@
 
 (defcustom phony-spoken-forms nil
   "Alist of (LITERAL . SPOKEN): say SPOKEN for LITERAL.
-LITERAL is a string literal of a procedure rule's pattern.  Renaming it
-here changes how it is said without redefining the rule: both the parser
-and the exported grammar use SPOKEN.  The value a pattern produces is
-still LITERAL.  After setting it other than through customize, call
-`phony-request-export' so the engine hears SPOKEN too."
+LITERAL is a string literal of a procedure rule's pattern.  The parser
+and the exported grammar use SPOKEN; the pattern's value stays LITERAL.
+After setting it other than through customize, call
+`phony-request-export'."
   :type '(alist :key-type string :value-type string)
   :initialize #'custom-initialize-default
   :set (lambda (symbol value)
