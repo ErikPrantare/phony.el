@@ -20,11 +20,10 @@
 
 ;;; Commentary:
 
-;; Functions for recognition engines to read a finalized grammar, as
-;; the engine generic functions receive it, without depending on
-;; phony's internal structures.  Rules are named by the symbols users
-;; define them with; the rules phony generates for interactivity are
-;; left out.  Patterns are returned in the syntax of `phony-defun'.
+;; Functions for recognition engines to read the finalized grammar
+;; they are given without depending on phony's internal structures.
+;; Rules are named by the symbols users define them with; rules phony
+;; generates are left out.  Patterns are in the syntax of `phony-defun'.
 ;;
 ;; To add an engine, register it with `phony-register-engine' and
 ;; specialize the `phony-engine-' generic functions on it.

@@ -605,8 +605,7 @@ This returns the immediate resolution, not the transitive one."
     :documentation "The diagnostic type.")
   ( severity 'error
     :type symbol
-    :documentation "Either `error', which stops the grammar from being
-exported, or `warning', which is only displayed."))
+    :documentation "`error', which stops the export, or `warning'."))
 
 (phony-ag--define-synthesized phony--grammar-diagnostics (grammar)
   "Return diagnostics for GRAMMAR."
@@ -660,8 +659,8 @@ This function must be invoked every time a rule is declared."
                           (phony--grammar-rules phony--default-grammar))))))
   (let ((grammar phony--default-grammar)
         (rules (make-hash-table)))
-    ;; A new table, as `remhash' frees a slot that the next rule
-    ;; defined would take, out of definition order.
+    ;; Not `remhash': the next rule would take the freed slot, out of
+    ;; definition order.
     (maphash (lambda (name rule)
                (unless (eq name rule-name) (puthash name rule rules)))
              (phony--grammar-rules grammar))
@@ -828,8 +827,7 @@ dictionaries."
   "Hash table from dictionary storage to the generation last sent.")
 
 (defun phony--engine-export-dictionaries (grammar)
-  "Send the reachable dictionaries of GRAMMAR changed since last sent.
-They go to the current engine's `phony-engine-update-dictionaries'."
+  "Send the engine GRAMMAR's reachable dictionaries changed since last sent."
   (let ((changed
          (seq-filter
           (lambda (dictionary)
@@ -837,8 +835,7 @@ They go to the current engine's `phony-engine-update-dictionaries'."
                                phony--sent-dictionary-generations)
                       (phony--dictionary-generation dictionary))))
           (phony--reachable-dictionaries grammar))))
-    ;; After an export the table is empty, and the engine hears even
-    ;; that there are no dictionaries.
+    ;; After an export, send even an empty list.
     (when (or changed (hash-table-empty-p phony--sent-dictionary-generations))
       (phony--call-engine #'phony-engine-update-dictionaries grammar changed))
     (dolist (dictionary changed)
@@ -1252,11 +1249,10 @@ Do nothing for an unknown engine: `phony--export-all' warns about it."
 (defun phony-export-to (engine path)
   "Export the current grammar for ENGINE to PATH and return it finalized.
 
-This works without `phony-mode', starts no timers and asks nothing, so
-it can run under `emacs -batch'.  Rules are written in definition
-order.  What PATH is, a file or a directory, is up to ENGINE: see
-`phony-engine-write'.  Warnings are displayed; errors in the grammar
-signal `phony--grammar-error' and nothing is written."
+This needs no `phony-mode', starts no timers and asks nothing, so it
+can run under `emacs -batch'.  ENGINE decides whether PATH is a file
+or a directory.  Warnings are displayed; errors in the grammar signal
+`phony--grammar-error' and nothing is written."
   (unless (and engine (phony--require-engine engine))
     (error "Invalid speech engine `%s'" engine))
   (let ((grammar (phony--finalize-grammar)))
@@ -1743,11 +1739,9 @@ signaled."
           (user-error "No parse for utterance: %s" utterance))))))
 
 (defun phony-rule-property (name property)
-  "Return PROPERTY of the rule named NAME.
-Properties are given with the :properties keyword argument of
-`phony-defun' and the other rule defining forms.  NAME is looked up in
-the current definitions, then the exported grammar; engines reading a
-grammar they were given use `phony-rule-properties'."
+  "Return PROPERTY of the rule named NAME, given with :properties.
+NAME is looked up in the current definitions, then the exported
+grammar.  For a given grammar, use `phony-rule-properties'."
   (when-let* ((rule (or (phony--get-rule name phony--default-grammar)
                         (phony--get-rule name phony--exported-grammar))))
     (plist-get (phony--rule-properties rule) property)))

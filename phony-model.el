@@ -79,7 +79,7 @@ grammar object should never be mutated.")
       (phony--grammar-module-provision grammar)))))
 
 (defun phony--get-rules (grammar)
-  "Return a list containing the rules of GRAMMAR in definition order.
+  "Return the rules of GRAMMAR in definition order.
 A redefined rule keeps the place of its first definition."
   (let ((rules '()))
     (maphash (lambda (_name rule) (push rule rules))

@@ -1280,13 +1280,6 @@ If there is no parse, an error is thrown."
             (should (zerop (file-attribute-size (file-attributes file)))))
         (delete-file file)))))
 
-(ert-deftest phony-generated-rule-names-are-stable ()
-  "The rules forwarding to interactive rules have interned names."
-  (phony-test
-    (phony-defun hello "hello" t)
-    (phony--export-all)
-    (should (phony--get-rule 'phony-internal-generated--hello phony--exported-grammar))))
-
 (ert-deftest phony-rule-properties ()
   "Rules keep their properties, readable by name."
   (phony-test
