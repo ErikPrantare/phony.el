@@ -511,8 +511,14 @@ produces an AST.  For a grammar, it produces a list of ASTs, one for
 each command in the uttered sequence.")
 
 (cl-defmethod phony-parser--parser ((literal phony-pattern--literal))
-  "Return a parser matching LITERAL."
-  (phony-parser--literal (phony-pattern--literal-string literal)))
+  "Return a parser matching LITERAL as `phony-spoken-forms' says it.
+The parse is the literal itself, not its spoken form."
+  (let ((string (phony-pattern--literal-string literal)))
+    (phony-parser--map
+     (lambda (_spoken) string)
+     (phony-parser--runtime-resolved-cached
+      (lambda () (phony-parser--literal (phony-spoken-form string)))
+      (lambda () phony-spoken-forms)))))
 
 (cl-defmethod phony-parser--parser ((sequence phony-pattern--sequence))
   "Return a parser matching each pattern of SEQUENCE in order."
@@ -653,8 +659,61 @@ length of ENTRIES."
    (phony-parser--parser
     (phony--interface-resolved-provider interface))))
 
+(defvar phony-parse-follows-function nil
+  "Function saying which command may follow which in one utterance, or nil.
+It is called with the names of two interactive rules, PREVIOUS and NEXT,
+and returns non-nil if a match of NEXT may follow one of PREVIOUS.
+PREVIOUS is nil for the first command and NEXT nil for the end of the
+utterance.  Rules anchored to the beginning or end are not asked about.
+When nil, any command may follow any other.
+
+Parsers are made once for each function, so bind it to a function whose
+answers do not change, not to one that reads a variable.")
+
+(defun phony-parser--chain (rules follows)
+  "Return a parser matching commands of RULES as FOLLOWS allows.
+FOLLOWS is a `phony-parse-follows-function'."
+  (let ((parsers (mapcar (lambda (rule)
+                           (cons (or (plist-get (phony--rule-properties rule) :phony-wraps)
+                                     (phony--rule-name rule))
+                                 (phony-parser--parser rule)))
+                         rules))
+        (after (make-hash-table :test 'eq)))
+    (named-let commands-after ((previous nil))
+      (with-memoization (gethash previous after)
+        (let ((next (seq-filter (lambda (entry)
+                                  (funcall follows previous (car entry)))
+                                parsers)))
+          (phony-parser--alternative
+           (append
+            (and (or (null previous) (funcall follows previous nil))
+                 (list (phony-parser--return nil)))
+            (mapcar (pcase-lambda (`(,name . ,parser))
+                      (phony-parser--bind
+                       parser
+                       (lambda (ast)
+                         (phony-parser--map (lambda (tail) (cons ast tail))
+                                            (commands-after name)))))
+                    next))))))))
+
 (cl-defmethod phony-parser--parser ((grammar phony--grammar))
   "Return parser matching active interactive procedure rules of GRAMMAR."
+  (phony-parser--grammar-parser grammar nil))
+
+(defvar phony-parser--chained-parsers (make-hash-table :test 'eq :weakness 'key)
+  "Table from grammars to alists from follows functions to parsers.")
+
+(defun phony-parser--utterance-parser (grammar)
+  "Return the parser of utterances of GRAMMAR.
+Commands chain as `phony-parse-follows-function' allows."
+  (if-let* ((follows phony-parse-follows-function))
+      (with-memoization (alist-get follows (gethash grammar phony-parser--chained-parsers))
+        (phony-parser--grammar-parser grammar follows))
+    (phony-parser--parser grammar)))
+
+(defun phony-parser--grammar-parser (grammar follows)
+  "Return parser matching active interactive procedure rules of GRAMMAR.
+FOLLOWS, if non-nil, is a `phony-parse-follows-function'."
   (let* ((rules (seq-filter
                  (lambda (rule)
                    (and (phony--procedure-rule-p rule)
@@ -684,9 +743,11 @@ length of ENTRIES."
           (phony-parser--map
            #'list
            (from-alternatives first-anchor)))
-         (phony-parser--zero-or-more
-          (phony-parser--alternative
-           (seq-map #'phony-parser--parser no-anchor)))
+         (if follows
+             (phony-parser--chain no-anchor follows)
+           (phony-parser--zero-or-more
+            (phony-parser--alternative
+             (seq-map #'phony-parser--parser no-anchor))))
          (phony-parser--optional
           (phony-parser--map
            #'list
@@ -714,31 +775,50 @@ length of ENTRIES."
 Cached parses and wants are kept until this changes."
   (list grammar
         (indirect-function phony-parser--literal-normalizer)
+        phony-spoken-forms
         (mapcar #'phony--dictionary-generation (phony-parser--dictionaries grammar))
         (mapcar (lambda (rule) (and (phony--rule-active-p rule) t))
                 (phony-parser--moded-rules grammar))))
 
-(defun phony-parser--parse-utterance (utterance &optional grammar)
+(defun phony-parser--parse-utterance (utterance &optional grammar with-costs)
   "Parse UTTERANCE string into a list of possible parse results.
 
 Rules are taken from GRAMMAR or `phony--exported-grammar' if it is nil
 or not given.  GRAMMAR must be a finalized grammar.
 
 The parses are ordered from lowest cost to highest.  The cost is equal
-to the number of words parsed as free text."
+to the number of words parsed as free text.  Parses of the same cost are
+ordered by the definition order of their commands' rules.  See
+`phony-parse'.  With WITH-COSTS, each parse is (PARSE . COST)."
   (setq grammar (or grammar phony--exported-grammar))
   (let ((environment (phony-parser--environment grammar)))
     (unless (equal environment phony-parser--last-environment)
       (setq phony-parser--last-environment environment)
       (cl-incf phony-parser--current-generation)))
-  (thread-last
-    (let ((phony-parser--steps (make-hash-table :test 'eq))
-          (phony-parser--normalized nil))
-      (phony-parser--parse
-       (phony-parser--parser grammar)
-       (string-split utterance)))
-    (seq-sort-by #'cdr #'<)
-    (mapcar #'car)))
+  (let ((order (make-hash-table :test 'eq))
+        (index 0))
+    (dolist (rule (phony--get-rules grammar))
+      (puthash (phony--rule-name rule) (cl-incf index) order))
+    (cl-flet ((rank (parse)
+                (cons (cdr parse)
+                      (mapcar (lambda (ast) (gethash (car-safe ast) order 0))
+                              (car parse)))))
+      (thread-last
+        (let ((phony-parser--steps (make-hash-table :test 'eq))
+              (phony-parser--normalized nil))
+          (phony-parser--parse
+           (phony-parser--utterance-parser grammar)
+           (string-split utterance)))
+        (seq-sort-by #'rank #'phony-parser--rank<)
+        (funcall (if with-costs #'identity (apply-partially #'mapcar #'car)))))))
+
+(defun phony-parser--rank< (a b)
+  "Return non-nil if rank A is lower than rank B.
+A rank is a list of numbers, compared lexicographically, a prefix being
+lower."
+  (while (and a b (= (car a) (car b)))
+    (setq a (cdr a) b (cdr b)))
+  (if (and a b) (< (car a) (car b)) (and b t)))
 
 (provide 'phony-parser)
 ;;; phony-parser.el ends here

@@ -52,6 +52,9 @@ to."))
 (defvar phony--default-grammar (phony--make-grammar)
   "The current user specification of the grammar.")
 
+(defvar phony--definitions-tick 0
+  "Counter incremented whenever rules or modules are defined or changed.")
+
 (defvar phony--exported-grammar (phony--make-grammar)
   "The most recently exported grammar.
 

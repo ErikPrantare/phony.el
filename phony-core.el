@@ -129,6 +129,7 @@ PROVIDER-MODULE.
 See `phony-define-interface' for information on interfaces and
 providers."
   `(progn
+     (cl-incf phony--definitions-tick)
      (puthash ',interface-module ',provider-module
               (phony--grammar-module-provision phony--default-grammar))))
 
@@ -159,6 +160,7 @@ than one hardlink."
 UTTERANCE is a string specifying how this module is referred to as an
 utterance.  FILE, if specified, declares that this module should be the
 default for all rules defined in FILE."
+  (cl-incf phony--definitions-tick)
   (let ((enabled (memq name (multisession-value phony--enabled-modules))))
     (puthash name
              (phony--make-module
@@ -254,6 +256,7 @@ non-interactive and don't contribute to open rules."
   (cl-assert (phony--get-module name phony--default-grammar) nil
              "No module named %s" name)
   (setf (phony--module-enabled-p (phony--get-module name phony--default-grammar)) t)
+  (cl-incf phony--definitions-tick)
   (when persist
     (cl-pushnew name (multisession-value phony--enabled-modules)))
   (phony-request-export)
@@ -279,6 +282,7 @@ contribute to open rules."
   (setf (phony--module-enabled-p
          (phony--get-module name phony--default-grammar))
         nil)
+  (cl-incf phony--definitions-tick)
   (when persist
     (setf (multisession-value phony--enabled-modules)
           (delq name (multisession-value phony--enabled-modules))))
@@ -646,6 +650,7 @@ This function must be invoked every time a rule is declared."
   (unless (phony--rule-module rule)
     (setf (phony--rule-module rule) (phony--current-module)))
   (setf (phony--rule-file-name rule) (phony--current-file-name))
+  (cl-incf phony--definitions-tick)
   (puthash (phony--rule-name rule)
            rule
            (phony--grammar-rules grammar)))
@@ -657,6 +662,7 @@ This function must be invoked every time a rule is declared."
                          "Remove rule: "
                          (hash-table-keys
                           (phony--grammar-rules phony--default-grammar))))))
+  (cl-incf phony--definitions-tick)
   (let ((grammar phony--default-grammar)
         (rules (make-hash-table)))
     ;; Not `remhash': the next rule would take the freed slot, out of
@@ -1312,6 +1318,31 @@ The new rules inherit anchors and modules from the original rules."
        grammar)
       (setf (phony--procedure-rule-interactive-p rule) nil))))
 
+(defvar phony--current-grammars nil
+  "Alist from (TICK . MODULES) to the grammar `phony-current-grammar' made.")
+
+(defun phony-current-grammar (&optional modules)
+  "Return the finalized grammar of the current definitions.
+The modules named in the list MODULES are taken as enabled, whether or
+not they are.  Unlike the exported grammar this does not need
+`phony-mode', and it is made again only when definitions change.
+Dictionaries are shared with the definitions, so it sees their updates.
+The result must not be mutated."
+  (let ((key (cons phony--definitions-tick modules)))
+    (or (cdr (assoc key phony--current-grammars))
+        ;; Finalizing adds rules to the copy, which must not count.
+        (let ((phony--default-grammar (phony--copy-grammar phony--default-grammar))
+              (phony--definitions-tick phony--definitions-tick))
+          (dolist (name modules)
+            (setf (phony--module-enabled-p (phony--get-module name phony--default-grammar)) t))
+          (let ((grammar (phony--finalize-grammar)))
+            (setq phony--current-grammars
+                  (cons (cons key grammar)
+                        (seq-filter (lambda (entry)
+                                      (eql (caar entry) (car key)))
+                                    phony--current-grammars)))
+            grammar)))))
+
 (defun phony--finalize-grammar ()
   "Return copy of `phony--default-grammar'.
 
@@ -1690,6 +1721,32 @@ Evaluation is done with reference to `phony--exported-grammar'."
         (phony--evaluate-ast (cadr ast)))
        (t (error "Failed to evaluate AST: %S" ast))))))
 
+(defun phony-parse-with-costs (utterance &optional grammar)
+  "Return every parse of UTTERANCE with its cost, as `phony-parse' orders them.
+Each is (PARSE . COST), COST the number of words PARSE takes as free text."
+  (phony-parser--parse-utterance utterance grammar t))
+
+(defun phony-evaluate-ast (ast &optional grammar)
+  "Evaluate AST, one command of a parse from `phony-parse'.
+Return the value of its rule's body.  Rules are looked up in GRAMMAR, a
+finalized grammar, or the most recently exported one."
+  (let ((phony--exported-grammar (or grammar phony--exported-grammar)))
+    (phony--evaluate-ast ast)))
+
+(defun phony-parse (utterance &optional grammar)
+  "Return every parse of UTTERANCE, lowest cost first.
+
+A parse is a list of ASTs, one for each command in UTTERANCE, as
+`phony-ast-evaluation-function' receives them.  The cost of a parse is
+the number of words it takes as free text (`phony--builtin-word' and
+`phony--builtin-phrase').  Parses of the same cost are ordered by the
+definition order of the rules of their commands, compared command by
+command, so that the earlier defined rule wins a tie.
+
+Rules are taken from GRAMMAR, a finalized grammar, or the most recently
+exported one."
+  (phony-parser--parse-utterance utterance grammar))
+
 (defun phony-evaluate (utterance &optional default)
   "Evaluate UTTERANCE against the current grammar.
 
@@ -1698,20 +1755,30 @@ The parser interprets UTTERANCE as a sequence of expressions of
 is evaluated in turn.  The return value of this function is a list
 containing the return values from evaluating the expressions.
 
-If the parsing of UTTERANCE is ambiguous, this function picks the parse
-containing the fewest number of free-text words.  If there are multiple
-parses with the same number of free-text words, an arbitrary parse is
-picked.
+If the parsing of UTTERANCE is ambiguous, this function picks the first
+parse of `phony-parse': the one containing the fewest number of
+free-text words, and among those the one whose commands' rules were
+defined first.
 
 If there is no possible parse of UTTERANCE then nil is returned, or
 DEFAULT if it is provided.
 
 If you're controlling this interactively through voice, you should
 probably use `phony-evaluate-as-event' instead."
-  (let ((parses (phony-parser--parse-utterance utterance)))
+  (let ((parses (phony-parse utterance)))
     (if parses
         (mapcar #'phony--evaluate-ast (car parses))
       default)))
+
+(defun phony-no-parse-error (utterance)
+  "Signal a `user-error' that UTTERANCE has no parse."
+  (user-error "No parse for utterance: %s" utterance))
+
+(defcustom phony-no-parse-function #'phony-no-parse-error
+  "Function called with an utterance that has no parse.
+`phony-evaluate-as-event' calls it."
+  :type 'function
+  :group 'phony)
 
 (defun phony-evaluate-as-event (utterance)
   "Evaluate UTTERANCE as an input event.
@@ -1726,17 +1793,30 @@ interactively by voice.  Going through the command loop means that
 things like undo history and keyboard macros will work with voice
 commands as well.
 
-If there is no possible parse for UTTERANCE, a `user-error' is
-signaled."
+If there is no possible parse for UTTERANCE, `phony-no-parse-function'
+is called with it, which by default signals a `user-error'."
   ;; When invoked from emacsclient, the current buffer and selected
   ;; window differ.
   (with-selected-window (selected-window)
     (with-current-buffer (current-buffer)
-      (let ((parses (phony-parser--parse-utterance utterance)))
+      (let ((parses (phony-parse utterance)))
         (if parses
             (dolist (command (car parses))
               (phony--evaluate command))
-          (user-error "No parse for utterance: %s" utterance))))))
+          (funcall phony-no-parse-function utterance))))))
+
+(defun phony-ast-rule (ast &optional grammar)
+  "Return the name of the rule AST is a match of, or nil.
+
+AST is as `phony-ast-evaluation-function' receives it.  For the match of
+an interactive rule, this is that rule's name, not the name of the rule
+phony generates to forward to it.  Rules are looked up in GRAMMAR, or
+the most recently exported one."
+  (when (consp ast)
+    (let ((rule (phony--get-rule (car ast) (or grammar phony--exported-grammar))))
+      (if-let* ((wrapped (and rule (plist-get (phony--rule-properties rule) :phony-wraps))))
+          (or (phony-ast-rule (cadr ast) grammar) wrapped)
+        (car ast)))))
 
 (defun phony-rule-property (name property)
   "Return PROPERTY of the rule named NAME, given with :properties.

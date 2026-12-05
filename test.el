@@ -38,6 +38,7 @@ exporters do nothing, and export request debounce is turned off."
          (phony-export-function #'ignore)
          (phony--dictionary-export-function #'ignore)
          (phony--debounce-export-requests nil)
+         (phony--current-grammars nil)
          (phony-mode-was-enabled phony-mode)
          (phony-interactive-mode-was-enabled phony-interactive-mode)
          (phony-parser--literal-normalizer #'identity))
@@ -1281,14 +1282,55 @@ If there is no parse, an error is thrown."
         (delete-file file)))))
 
 (ert-deftest phony-rule-properties ()
-  "Rules keep their properties, readable by name."
+  "Rules keep their properties, readable by name and from an AST."
   (phony-test
     (phony-define-dictionary color :properties (:kind slot) '(("red" . red)))
     (phony-defun paint ("paint" color) :properties (:kind action :undo t) (ignore color))
     (should (eq (phony-rule-property 'color :kind) 'slot))
     (should (eq (phony-rule-property 'paint :kind) 'action))
     (should (phony-rule-property 'paint :undo))
+    (phony--export-all)
+    (let* ((ast (car (car (phony-parse "paint red"))))
+           (rule (phony-ast-rule ast)))
+      (should (eq rule 'paint))
+      (should (eq (phony-rule-property rule :kind) 'action)))
     (should-error (eval '(phony-defun bad "bad" :properties (:odd) t) t))))
+
+(ert-deftest phony-parse-ties-by-definition-order ()
+  "Parses of equal cost come in the order their rules were defined."
+  (phony-test
+    (phony-defun second-defined-later ("go" phony--builtin-word)
+      (ignore phony--builtin-word) 'b)
+    (phony-defun first-defined ("go" phony--builtin-word)
+      (ignore phony--builtin-word) 'a)
+    (phony-defun exact "go home" 'exact)
+    (phony--export-all)
+    (should (equal (mapcar (lambda (parse) (phony-ast-rule (car parse)))
+                           (phony-parse "go home"))
+                   '(exact second-defined-later first-defined)))
+    (should (equal (mapcar #'cdr (phony-parse-with-costs "go home")) '(0 1 1)))))
+
+(ert-deftest phony-spoken-forms-rename-literals ()
+  "`phony-spoken-forms' changes how a literal is said, not its value."
+  (phony-test
+    (phony-defun greet ((word "hello") "world") word)
+    (phony--export-all)
+    (should (equal (phony-test--evaluate "hello world") "hello"))
+    (let ((phony-spoken-forms '(("hello" . "hi there"))))
+      (should (equal (phony-test--evaluate "hi there world") "hello"))
+      (should-error (phony-test--evaluate "hello world")))
+    (should (equal (phony-test--evaluate "hello world") "hello"))))
+
+(ert-deftest phony-no-parse-function ()
+  "`phony-evaluate-as-event' hands utterances without a parse to the hook."
+  (phony-test
+    (phony-defun hello "hello" t)
+    (phony--export-all)
+    (let* ((heard nil)
+           (phony-no-parse-function (lambda (utterance) (setq heard utterance))))
+      (phony-evaluate-as-event "goodbye")
+      (should (equal heard "goodbye")))
+    (should-error (phony-evaluate-as-event "goodbye") :type 'user-error)))
 
 (ert-deftest phony-engine-model ()
   "The public model describes rules without internal structures."
@@ -1317,6 +1359,23 @@ If there is no parse, an error is thrown."
                      '(("red" . red) ("navy blue" . navy))))
       (should (phony-rule-reachable-p 'color grammar))
       (should-not (phony-rule-reachable-p 'hidden grammar)))))
+
+
+(ert-deftest phony-current-grammar-without-phony-mode ()
+  "The current grammar parses definitions and dictionary updates, no export needed."
+  (phony-test
+    (phony-define-module tools)
+    (phony-define-dictionary color '(("red" . red)))
+    (phony-defun paint ("paint" color) :interactive t :module tools color)
+    (should-not (phony-parse "paint red" (phony-current-grammar)))
+    (let ((grammar (phony-current-grammar '(tools))))
+      (should (equal (phony-evaluate-ast (car (car (phony-parse "paint red" grammar))) grammar)
+                     'red))
+      (phony-dictionary-put "blue" 'color 'blue)
+      (should (eq grammar (phony-current-grammar '(tools))))
+      (should (phony-parse "paint blue" grammar)))
+    (phony-defun wipe "wipe" :interactive t :module tools 'wiped)
+    (should (phony-parse "wipe" (phony-current-grammar '(tools))))))
 
 (ert-deftest phony-parse-cache-follows-modes-and-dictionaries ()
   "Parses cached across utterances see mode and dictionary changes."
@@ -1362,5 +1421,37 @@ If there is no parse, an error is thrown."
     (defalias 'phony-test--normalizer #'downcase)
     (should (eq (phony-test--evaluate "alpha") 'a))
     (should (eq (phony-test--evaluate "paint red") 'red))))
+
+(ert-deftest phony-parse-follows-active-modes ()
+  "Parsing the same utterance again sees modes turned on since."
+  (phony-test
+    (defvar phony-test-extra-mode nil)
+    (phony-defun extra "extra" :interactive t :mode phony-test-extra-mode 'extra)
+    (let ((grammar (phony-current-grammar)))
+      (should-not (phony-parse "extra" grammar))
+      (let ((global-minor-modes (cons 'phony-test-extra-mode global-minor-modes)))
+        (should (phony-parse "extra" grammar)))
+      (should-not (phony-parse "extra" grammar)))))
+
+(ert-deftest phony-parse-follows-function ()
+  "Only the commands the follows function allows chain."
+  (phony-test
+    (phony-defun word-a "a" :interactive t 'a)
+    (phony-defun word-b "b" :interactive t 'b)
+    (phony-defun sep "then" :interactive t 'sep)
+    (let ((grammar (phony-current-grammar))
+          (rules (lambda (parse) (mapcar (lambda (ast) (phony-ast-rule ast (phony-current-grammar))) parse))))
+      (should (equal (mapcar rules (phony-parse "a b" grammar)) '((word-a word-b))))
+      (let ((phony-parse-follows-function
+             (lambda (previous next)
+               (pcase previous
+                 ('sep (memq next '(word-a word-b)))
+                 ('nil (not (eq next 'sep)))
+                 (_ (memq next '(sep nil)))))))
+        (should-not (phony-parse "a b" grammar))
+        (should-not (phony-parse "then a" grammar))
+        (should-not (phony-parse "a then" grammar))
+        (should (equal (mapcar rules (phony-parse "a then b" grammar))
+                       '((word-a sep word-b))))))))
 
 ;;; test.el ends here

@@ -270,6 +270,17 @@ Rules take ~:properties~, a plist that a custom
 ~phony-ast-evaluation-function~ or an engine reads with
 ~phony-rule-property~.
 
+Use ~phony-parse~ to get every parse of an utterance, lowest cost
+first, and ~phony-ast-rule~ with ~phony-rule-property~ to read the
+rule behind a parse in a custom ~phony-ast-evaluation-function~.
+~phony-no-parse-function~ decides what happens when nothing parses.
+~phony-current-grammar~ gives a grammar to parse against without
+~phony-mode~, and ~phony-evaluate-ast~ evaluates a parse against it.
+~phony-parse-follows-function~ limits which commands may follow which
+in one utterance.
+To say a literal differently without redefining its rule, add it to
+~phony-spoken-forms~.
+
 * Recognition engines
 :PROPERTIES:
 :CUSTOM_ID: recognition-engines

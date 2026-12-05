@@ -11,8 +11,19 @@
 - Rules take ~:properties~, read with ~phony-rule-property~.
 - Rules are returned in definition order.
 - Parsing is faster: alternatives skip parsers that cannot take the
-  next word, and parses are cached until the grammar, modes or
-  dictionaries change.
+  next word, and parses are cached until the grammar, modes,
+  dictionaries or spoken forms change.
+- ~phony-parse~ returns every parse; ties in cost go to the rules
+  defined first.  ~phony-parse-with-costs~ gives their costs too.
+- ~phony-ast-rule~ names the rule of an AST.
+- ~phony-spoken-forms~ renames literals without redefining rules.
+- ~phony-no-parse-function~ decides what happens to an utterance
+  without a parse.
+- ~phony-current-grammar~ returns the grammar of the current
+  definitions without ~phony-mode~, optionally with modules taken as
+  enabled; ~phony-evaluate-ast~ evaluates a parse against it.
+- ~phony-parse-follows-function~ says which command may follow which
+  in one utterance.
 
 * 4.1.0 [2026-12-01 Tue]
 - Added ~ordinal~ to phony-stdlib for ordinal numbers like "first",

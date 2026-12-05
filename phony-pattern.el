@@ -104,6 +104,19 @@
     :type symbol
     :documentation "The name of the referenced rule."))
 
+(defcustom phony-spoken-forms nil
+  "Alist of (LITERAL . SPOKEN): say SPOKEN for LITERAL.
+LITERAL is a string literal of a procedure rule's pattern.  Renaming it
+here changes how it is said without redefining the rule: both the parser
+and the exported grammar use SPOKEN.  The value a pattern produces is
+still LITERAL."
+  :type '(alist :key-type string :value-type string)
+  :group 'phony)
+
+(defun phony-spoken-form (literal)
+  "Return how LITERAL is said, after `phony-spoken-forms'."
+  (or (cdr (assoc literal phony-spoken-forms)) literal))
+
 (defun phony-pattern--rule-name (pattern)
   "Return the name of the rule referenced by PATTERN."
   (phony--rule-reference-name (phony-pattern--rule-reference pattern)))

@@ -35,7 +35,7 @@
 
 (cl-defmethod phony-talon--pattern-match-string ((pattern phony-pattern--literal))
   "Return the Talon pattern string for matching PATTERN."
-  (string-replace "'" "\\'" (phony-pattern--literal-string pattern)))
+  (string-replace "'" "\\'" (phony-spoken-form (phony-pattern--literal-string pattern))))
 
 (cl-defmethod phony-talon--pattern-match-string ((pattern phony-pattern--rule))
   "Return the Talon pattern string for matching PATTERN."
