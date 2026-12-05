@@ -90,7 +90,9 @@ syntax from untrusted sources!"
     ,@(and-let* ((contributes-to (phony--rule-contributes-to rule)))
         `(:contributes-to ,contributes-to))
     ,@(and-let* ((provides (phony--rule-provides rule)))
-        `(:provides ,provides))))
+        `(:provides ,provides))
+    ,@(and-let* ((properties (phony--rule-properties rule)))
+        `(:properties ,properties))))
 
 (cl-defmethod phony--rule-parameters ((rule phony--procedure-rule))
   "Return keyword parameters of RULE."

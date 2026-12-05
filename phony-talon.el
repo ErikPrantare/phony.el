@@ -282,5 +282,33 @@ symlinks them into ~/.talon/user/."
                             link-path t)
       (warn "Path already exists and is not preexistent symlink: %S" link-path))))
 
+;;;; Engine methods
+
+(cl-defmethod phony-engine-export ((_engine (eql talon)) grammar)
+  "Export GRAMMAR to Talon, linking the files into ~/.talon/user/."
+  (phony-talon-export grammar))
+
+(cl-defmethod phony-engine-write ((_engine (eql talon)) grammar path)
+  "Write the Talon files for GRAMMAR, and its dictionaries, into directory PATH."
+  (let ((phony-output-directory path))
+    (phony-talon--generate-configuration grammar)
+    (phony--write-dictionaries-to-file grammar)
+    (phony-talon--write-active-rules (phony--active-rules grammar))))
+
+(cl-defmethod phony-engine-update-dictionaries ((_engine (eql talon)) grammar _dictionaries)
+  "Write all dictionaries of GRAMMAR, as Talon reads them from one file."
+  (phony--write-dictionaries-to-file grammar))
+
+(cl-defmethod phony-engine-sync-active-rules ((_engine (eql talon)) _grammar rules)
+  "Write RULES to the file Talon watches for active tags."
+  (phony-talon--write-active-rules rules))
+
+(defun phony-talon--write-active-rules (rules)
+  "Write the external names of RULES to the active-rules file."
+  (mkdir (phony--output-directory) t)
+  (with-temp-file (phony--output-directory "active-rules")
+    (insert (mapconcat #'phony--rule-external-name rules "\n")
+            "\n")))
+
 (provide 'phony-talon)
 ;;; phony-talon.el ends here

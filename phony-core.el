@@ -602,7 +602,11 @@ This returns the immediate resolution, not the transitive one."
     :documentation "The diagnostic message.")
   ( type nil
     :type symbol
-    :documentation "The diagnostic type."))
+    :documentation "The diagnostic type.")
+  ( severity 'error
+    :type symbol
+    :documentation "Either `error', which stops the grammar from being
+exported, or `warning', which is only displayed."))
 
 (phony-ag--define-synthesized phony--grammar-diagnostics (grammar)
   "Return diagnostics for GRAMMAR."
@@ -701,6 +705,12 @@ interface sugar to the form used internally."
       (error ":provides keyword argument must be unquoted"))
     (unless (symbolp provides)
       (error ":provides keyword argument must be a symbol")))
+
+  (when-let* ((properties (map-elt parameters :properties)))
+    (when (eq (car-safe properties) 'quote)
+      (error ":properties keyword argument must be unquoted"))
+    (unless (and (proper-list-p properties) (cl-evenp (length properties)))
+      (error ":properties keyword argument must be a plist")))
 
   (when-let* ((module (map-elt parameters :module)))
     (when (and (listp module) (eq (car module) 'quote))
@@ -801,8 +811,30 @@ dictionaries."
                (seq-filter #'phony--dictionary-p)
                (seq-filter #'phony--rule-reachable-p))))))
 
-(defvar phony--dictionary-export-function #'phony--write-dictionaries-to-file
-  "Function called to export dictionaries.")
+(defvar phony--dictionary-export-function #'phony--engine-export-dictionaries
+  "Function called with a grammar to export its dictionaries.")
+
+(defvar phony--sent-dictionary-generations (make-hash-table :test 'eq)
+  "Hash table from dictionary storage to the generation last sent.")
+
+(defun phony--engine-export-dictionaries (grammar)
+  "Send the reachable dictionaries of GRAMMAR changed since last sent.
+They go to the current engine's `phony-engine-update-dictionaries'."
+  (when-let* ((changed
+               (seq-filter
+                (lambda (dictionary)
+                  (not (eql (gethash (phony--dictionary-storage dictionary)
+                                     phony--sent-dictionary-generations)
+                            (phony--dictionary-generation dictionary))))
+                (thread-last
+                  (phony--get-rules grammar)
+                  (seq-filter #'phony--dictionary-p)
+                  (seq-filter #'phony--rule-reachable-p)))))
+    (phony--call-engine #'phony-engine-update-dictionaries grammar changed)
+    (dolist (dictionary changed)
+      (puthash (phony--dictionary-storage dictionary)
+               (phony--dictionary-generation dictionary)
+               phony--sent-dictionary-generations))))
 
 (defun phony--export-dictionaries (grammar)
   "Export dictionaries in GRAMMAR.
@@ -1089,12 +1121,122 @@ The error signalled is `phony--dependency-cycle'."
 
 This is a symbol.  Allowed values are
 
-- The symbol `talon' for Talon, or
+- The symbol `talon' for Talon,
+- another engine registered with `phony-register-engine', or
 - nil for no engine."
-  :type '(radio (const :tag "None" nil)
-                (const :tag "Talon" talon))
+  :type '(choice (const :tag "None" nil)
+                 (const :tag "Talon" talon)
+                 (symbol :tag "Other registered engine"))
   :risky t
   :group 'phony)
+
+;;;; Engines
+
+(defvar phony-engine-features '((talon . phony-talon))
+  "Alist mapping engine symbols to the features defining their methods.")
+
+(defun phony-register-engine (engine &optional feature)
+  "Register ENGINE, a symbol, as a value of `phony-recognition-engine'.
+
+An engine implements some of the generic functions
+`phony-engine-export', `phony-engine-write',
+`phony-engine-update-dictionaries', `phony-engine-sync-active-rules'
+and `phony-engine-diagnostics', specialized with (eql ENGINE).
+FEATURE, if non-nil, is required before any of them is called."
+  (setf (alist-get engine phony-engine-features) feature))
+
+(cl-defgeneric phony-engine-export (engine grammar)
+  "Export the finalized GRAMMAR to ENGINE.
+This is called whenever the rules change while `phony-mode' is enabled,
+after `phony-engine-diagnostics' found no errors.")
+
+(cl-defmethod phony-engine-export ((_engine (eql nil)) _grammar)
+  "Export nothing when there is no engine."
+  nil)
+
+(cl-defgeneric phony-engine-write (engine grammar path)
+  "Write the finalized GRAMMAR for ENGINE to PATH.
+Used by `phony-export-to'.  This must not prompt, start timers or
+change anything outside PATH.")
+
+(cl-defgeneric phony-engine-update-dictionaries (engine grammar dictionaries)
+  "Send DICTIONARIES of the finalized GRAMMAR to ENGINE.
+DICTIONARIES are the reachable dictionaries whose entries changed since
+they were last sent: all of them after an export.  Use
+`phony-dictionary-alist' on their names for the entries."
+  (ignore engine grammar dictionaries))
+
+(cl-defgeneric phony-engine-sync-active-rules (engine grammar rules)
+  "Tell ENGINE that RULES are the active rules of the finalized GRAMMAR.
+RULES are the reachable rules that are active now and are not always
+active.  This is called after an export and whenever that set changes."
+  (ignore engine grammar rules))
+
+(cl-defgeneric phony-engine-diagnostics (engine grammar)
+  "Return a list of diagnostics ENGINE has for the finalized GRAMMAR.
+Use `phony-make-diagnostic' to make them.  A diagnostic of severity
+`error' stops the export; one of severity `warning' is only displayed,
+and the engine should then leave out what it refers to."
+  (ignore engine grammar)
+  nil)
+
+(defun phony-diagnostic-message (diagnostic)
+  "Return the message of DIAGNOSTIC."
+  (phony--diagnostic-message diagnostic))
+
+(defun phony-make-diagnostic (message &optional severity type)
+  "Return a diagnostic with MESSAGE, for `phony-engine-diagnostics'.
+SEVERITY is `error' (the default) or `warning'.  TYPE is a symbol
+naming the kind of problem, by default `phony-engine-diagnostic'."
+  (phony--make-diagnostic :message message
+                          :severity (or severity 'error)
+                          :type (or type 'phony-engine-diagnostic)))
+
+(defun phony--require-engine (engine)
+  "Load the methods of ENGINE and return non-nil if it is known."
+  (or (null engine)
+      (and-let* ((entry (assq engine phony-engine-features)))
+        (when (cdr entry) (require (cdr entry)))
+        t)))
+
+(defun phony--call-engine (function &rest arguments)
+  "Call engine generic FUNCTION for `phony-recognition-engine' with ARGUMENTS."
+  (let ((engine phony-recognition-engine))
+    (if (phony--require-engine engine)
+        (apply function engine arguments)
+      (display-warning 'phony (format "Invalid speech engine `%s'" engine)))))
+
+(defun phony--diagnostics (grammar engine)
+  "Return the diagnostics of the finalized GRAMMAR, including ENGINE's."
+  (or (phony--grammar-diagnostics grammar)
+      (and (phony--require-engine engine)
+           (phony-engine-diagnostics engine grammar))))
+
+(defun phony--report-diagnostics (diagnostics)
+  "Display DIAGNOSTICS and return non-nil if any of them is an error."
+  (dolist (diagnostic diagnostics)
+    (display-warning 'phony (phony--diagnostic-message diagnostic)
+                     (if (eq (phony--diagnostic-severity diagnostic) 'warning)
+                         :warning :error)))
+  (seq-some (lambda (diagnostic) (eq (phony--diagnostic-severity diagnostic) 'error))
+            diagnostics))
+
+(defun phony-export-to (engine path)
+  "Export the current grammar for ENGINE to PATH and return it finalized.
+
+This works without `phony-mode', starts no timers and asks nothing, so
+it can run under `emacs -batch'.  Rules are written in definition
+order.  What PATH is, a file or a directory, is up to ENGINE: see
+`phony-engine-write'.  Warnings are displayed; errors in the grammar
+signal `phony--grammar-error' and nothing is written."
+  (unless (phony--require-engine engine)
+    (error "Invalid speech engine `%s'" engine))
+  (let ((grammar (phony--finalize-grammar)))
+    (when (phony--report-diagnostics (phony--diagnostics grammar engine))
+      (signal 'phony--grammar-error
+              (list (format "Grammar contains errors, not exporting to %s" path))))
+    (phony-engine-write engine grammar path)
+    grammar))
 
 (defun phony--wrap-interactive-rules (grammar)
   "Modify GRAMMAR to wrap interactive rules in forwarding rules.
@@ -1115,8 +1257,9 @@ The new rules inherit anchors and modules from the original rules."
 
       (phony--add-rule
        (phony--make-procedure-rule
-        :name (make-symbol (format "phony-internal-generated--%s"
-                                   (phony--name rule)))
+        :name (intern (format "phony-internal-generated--%s"
+                              (phony--name rule)))
+        :properties (list :phony-wraps (phony--name rule))
         :pattern (phony-pattern--parse
                   `(x ,(phony--name rule))
                   '(x))
@@ -1146,10 +1289,11 @@ been initialized on it."
     (phony-ag--initialize grammar)
     grammar))
 
-(declare-function phony-talon-export "phony-talon")
-
 (defvar phony--warned-about-deprecated-backend nil
   "Non-nil if we've displayed a warning about `phony-export-function'.")
+
+(defvar phony--synced-active-rules 'unsynced
+  "Names of the active rules last sent to the engine.")
 
 (defun phony--export-all ()
   "Export all rules to the speech recognition engine.
@@ -1159,29 +1303,22 @@ If any errors are detected in the grammar, the rules are not exported.
 If no rules are defined, this function does nothing."
   (when (phony--get-rules phony--default-grammar)
     (let* ((grammar (phony--finalize-grammar)))
-      (if-let* ((diagnostics (phony--grammar-diagnostics grammar)))
-          (progn (dolist (diagnostic diagnostics)
-                   (display-warning
-                    'phony (phony--diagnostic-message diagnostic)))
-                 (display-warning
-                  'phony "Grammar contains errors, not exporting"))
+      (if (phony--report-diagnostics
+           (phony--diagnostics grammar phony-recognition-engine))
+          (display-warning 'phony "Grammar contains errors, not exporting")
         (cancel-function-timers #'phony--sync-state)
         (run-with-idle-timer 0.1 t #'phony--sync-state)
-        (cond
-         ((not (eq phony-export-function #'ignore))
-          (unless phony--warned-about-deprecated-backend
-            (display-warning
-             'phony
-             "phony-export-function is obsolete, use `phony-recognition-engine' instead"))
-          (setq phony--warned-about-deprecated-backend t)
-          (funcall phony-export-function grammar))
-         ((eq phony-recognition-engine 'talon)
-          (phony-talon-export grammar))
-         ((eq phony-recognition-engine nil)
-          (ignore))
-         (t (display-warning
-             'phony
-             (format "Invalid speech engine `%s'" phony-recognition-engine))))
+        (if (not (eq phony-export-function #'ignore))
+            (progn
+              (unless phony--warned-about-deprecated-backend
+                (display-warning
+                 'phony
+                 "phony-export-function is obsolete, use `phony-recognition-engine' instead"))
+              (setq phony--warned-about-deprecated-backend t)
+              (funcall phony-export-function grammar))
+          (phony--call-engine #'phony-engine-export grammar))
+        (clrhash phony--sent-dictionary-generations)
+        (setq phony--synced-active-rules 'unsynced)
         (phony--export-dictionaries grammar)
         (setq phony--exported-grammar grammar)))))
 
@@ -1328,6 +1465,9 @@ Optional keywords common to all rule types are:
                      is part of.  See `phony-define-module' and
                      `phony-module' for information on modules.  Default
                      is nil.
+  :properties        An unquoted plist of properties, for evaluation
+                     functions and engines to read with
+                     `phony-rule-property'.  Default is nil.
 
 \(fn NAME PATTERN [DOCSTRING] [KEY VALUE]... BODY...)"
   (declare (indent 2)
@@ -1469,19 +1609,22 @@ Whenever a module is defined with `phony-module', it is added to this
 dictionary."
   '())
 
+(defun phony--active-rules (grammar)
+  "Return the reachable rules of GRAMMAR that are active and not global."
+  (thread-last
+    (phony--get-rules grammar)
+    (seq-filter #'phony--rule-active-p)
+    (seq-filter #'phony--rule-reachable-p)
+    (seq-remove #'phony--rule-always-active-p)))
+
 (defun phony--sync-state ()
-  "Export information about which rules are currently active."
-  ;; We must filter the enabled rules /before/ doing with-temp-file,
-  ;; as the temporary buffer may influence which rules are enabled.
-  (let ((active-rules
-         (thread-last
-           (phony--get-rules phony--exported-grammar)
-           (seq-filter #'phony--rule-active-p)
-           (seq-filter #'phony--rule-reachable-p)
-           (seq-remove #'phony--rule-always-active-p))))
-    (with-temp-file (phony--output-directory "active-rules")
-      (insert (mapconcat #'phony--rule-external-name active-rules "\n")
-              "\n"))))
+  "Tell the engine which rules are active, if that changed."
+  (let* ((grammar phony--exported-grammar)
+         (active-rules (phony--active-rules grammar))
+         (names (mapcar #'phony--rule-name active-rules)))
+    (unless (equal names phony--synced-active-rules)
+      (setq phony--synced-active-rules names)
+      (phony--call-engine #'phony-engine-sync-active-rules grammar active-rules))))
 
 (defun phony--evaluate-ast (ast)
   "Evaluate AST constructed from an utterance.
@@ -1553,6 +1696,14 @@ signaled."
             (dolist (command (car parses))
               (phony--evaluate command))
           (user-error "No parse for utterance: %s" utterance))))))
+
+(defun phony-rule-property (name property)
+  "Return PROPERTY of the rule named NAME.
+Properties are given with the :properties keyword argument of
+`phony-defun' and the other rule defining forms."
+  (when-let* ((rule (or (phony--get-rule name phony--default-grammar)
+                        (phony--get-rule name phony--exported-grammar))))
+    (plist-get (phony--rule-properties rule) property)))
 
 (provide 'phony-core)
 ;;; phony-core.el ends here

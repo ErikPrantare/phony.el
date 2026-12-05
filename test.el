@@ -25,6 +25,7 @@
 (require 'phony-parser)
 (require 'phony-talon)
 (require 'phony-experimental)
+(require 'phony-engine)
 
 (defmacro phony-test (&rest body)
   "Evaluate BODY in a fresh phony test environment.
@@ -1093,5 +1094,170 @@ If there is no parse, an error is thrown."
   (should (equal (phony-stdlib--parse-number '(1 1000 10)) 1010))
   (should (equal (phony-stdlib--parse-number '(1 100 20 3 1000 4 100 50 6)) 123456))
   (should (equal (phony-stdlib--parse-number '(1 20 3 1000 4 50 6)) 123456)))
+
+;;;; Engines
+
+(defvar phony-test--engine-calls nil
+  "Calls the test engine received, newest first.")
+
+(defvar phony-test--engine-diagnostics nil
+  "Diagnostics the test engine reports.")
+
+(phony-register-engine 'phony-test-engine)
+
+(cl-defmethod phony-engine-export ((_engine (eql phony-test-engine)) grammar)
+  (push (list 'export (phony-grammar-rule-names grammar)) phony-test--engine-calls))
+
+(cl-defmethod phony-engine-write ((_engine (eql phony-test-engine)) grammar path)
+  (with-temp-file path
+    (prin1 (mapcar (lambda (name)
+                     (list name (phony-rule-type name grammar)
+                           (phony-rule-interactive-modes name grammar)))
+                   (phony-grammar-rule-names grammar))
+           (current-buffer))))
+
+(cl-defmethod phony-engine-update-dictionaries ((_engine (eql phony-test-engine)) _grammar dictionaries)
+  (push (list 'dictionaries (sort (mapcar #'phony--rule-name dictionaries) #'string<))
+        phony-test--engine-calls))
+
+(cl-defmethod phony-engine-sync-active-rules ((_engine (eql phony-test-engine)) _grammar rules)
+  (push (list 'active (mapcar #'phony--rule-name rules)) phony-test--engine-calls))
+
+(cl-defmethod phony-engine-diagnostics ((_engine (eql phony-test-engine)) _grammar)
+  phony-test--engine-diagnostics)
+
+(defmacro phony-test-with-engine (&rest body)
+  "Evaluate BODY as `phony-test' does, with the test engine and `phony-mode'."
+  (declare (indent 0))
+  `(phony-test
+     (let ((phony-recognition-engine 'phony-test-engine)
+           (phony--dictionary-export-function #'phony--engine-export-dictionaries)
+           (phony--sent-dictionary-generations (make-hash-table :test 'eq))
+           (phony--synced-active-rules 'unsynced)
+           (phony-test--engine-calls nil)
+           (phony-test--engine-diagnostics nil))
+       (phony-mode 1)
+       ,@body)))
+
+(ert-deftest phony-engine-receives-export-and-dictionaries ()
+  "A registered engine gets the grammar and then the changed dictionaries."
+  (phony-test-with-engine
+    (phony-define-dictionary color '(("red" . red)))
+    (phony-define-dictionary unused '(("x" . x)))
+    (phony-defun paint ("paint" color) (ignore color))
+    (should (equal (seq-take phony-test--engine-calls 2)
+                   '((dictionaries (color))
+                     (export (color unused paint)))))
+    (setq phony-test--engine-calls nil)
+    (phony-dictionary-put "blue" 'color 'blue)
+    (phony-dictionary-put "y" 'unused 'y)
+    (should (equal phony-test--engine-calls '((dictionaries (color)))))))
+
+(ert-deftest phony-engine-active-rules-sync-on-change ()
+  "The engine hears about active rules only when they change."
+  (phony-test-with-engine
+    (phony-defun in-text "in text" :mode text-mode t)
+    (with-temp-buffer
+      (phony--sync-state)
+      (phony--sync-state)
+      (text-mode)
+      (phony--sync-state)
+      (phony--sync-state))
+    (let ((syncs (seq-keep (lambda (call) (and (eq (car call) 'active) (cadr call)))
+                           (reverse phony-test--engine-calls))))
+      (should (= (length syncs) 2))
+      (should-not (memq 'in-text (car syncs)))
+      (should (memq 'in-text (cadr syncs))))))
+
+(ert-deftest phony-engine-diagnostics-block-only-on-error ()
+  "Engine warnings are shown; engine errors stop the export."
+  (phony-test-with-engine
+    (setq phony-test--engine-diagnostics
+          (list (phony-make-diagnostic "careful" 'warning)))
+    (phony-defun a "a" t)
+    (should (assq 'export phony-test--engine-calls))
+    (setq phony-test--engine-calls nil
+          phony-test--engine-diagnostics
+          (list (phony-make-diagnostic "unsupported")))
+    (phony-defun b "b" t)
+    (should-not (assq 'export phony-test--engine-calls))))
+
+(ert-deftest phony-export-to-writes-without-phony-mode ()
+  "`phony-export-to' writes the grammar in definition order without timers."
+  (phony-test
+    (let ((file (make-temp-file "phony-export"))
+          (timers (length timer-idle-list)))
+      (unwind-protect
+          (progn
+            (phony-define-dictionary color '(("red" . red)))
+            (phony-defun paint ("paint" color) (ignore color))
+            (phony-defun part "part" :interactive nil t)
+            (phony-export-to 'phony-test-engine file)
+            (should (equal (with-temp-buffer
+                             (insert-file-contents file)
+                             (read (current-buffer)))
+                           '((color dictionary nil)
+                             (paint procedure (phony-interactive-mode))
+                             (part procedure nil))))
+            (should (= timers (length timer-idle-list)))
+            (should-not phony-mode))
+        (delete-file file)))))
+
+(ert-deftest phony-export-to-refuses-errors ()
+  "`phony-export-to' signals on grammar errors and writes nothing."
+  (phony-test
+    (let ((file (make-temp-file "phony-export")))
+      (unwind-protect
+          (progn
+            (phony-defun broken ("x" undefined-rule) (ignore undefined-rule))
+            (should-error (phony-export-to 'phony-test-engine file)
+                          :type 'phony--grammar-error)
+            (should (zerop (file-attribute-size (file-attributes file)))))
+        (delete-file file)))))
+
+(ert-deftest phony-generated-rule-names-are-stable ()
+  "The rules forwarding to interactive rules have interned names."
+  (phony-test
+    (phony-defun hello "hello" t)
+    (phony--export-all)
+    (should (phony--get-rule 'phony-internal-generated--hello phony--exported-grammar))))
+
+(ert-deftest phony-rule-properties ()
+  "Rules keep their properties, readable by name."
+  (phony-test
+    (phony-define-dictionary color :properties (:kind slot) '(("red" . red)))
+    (phony-defun paint ("paint" color) :properties (:kind action :undo t) (ignore color))
+    (should (eq (phony-rule-property 'color :kind) 'slot))
+    (should (eq (phony-rule-property 'paint :kind) 'action))
+    (should (phony-rule-property 'paint :undo))
+    (should-error (eval '(phony-defun bad "bad" :properties (:odd) t) t))))
+
+(ert-deftest phony-engine-model ()
+  "The public model describes rules without internal structures."
+  (phony-test
+    (phony-define-module sealed)
+    (phony-define-dictionary color :properties (:kind slot) '(("red" . red) ("navy blue" . navy)))
+    (phony-define-open-rule thing :alternatives (paint))
+    (phony-defun paint ("paint" (c color) (? "now")) :interactive (text-mode) (ignore c))
+    (phony-defun hidden "hidden" :module sealed t)
+    (let ((grammar (phony--finalize-grammar)))
+      (should (equal (phony-grammar-rule-names grammar)
+                     '(color thing paint hidden)))
+      (should (equal (phony-grammar-modules grammar) '((sealed))))
+      (should (eq (phony-rule-type 'thing grammar) 'open))
+      (should (equal (phony-rule-alternatives 'thing grammar) '(paint)))
+      (should (equal (phony-rule-pattern 'paint grammar) '(seq "paint" (c color) (\? "now"))))
+      (should (equal (phony-rule-interactive-modes 'paint grammar) '(text-mode)))
+      (should-not (phony-rule-interactive-modes 'hidden grammar))
+      (should-not (phony-rule-interactive-p 'paint grammar))
+      (with-temp-buffer
+        (text-mode)
+        (should (phony-rule-interactive-p 'paint grammar)))
+      (should (equal (phony-rule-references 'paint grammar) '(color)))
+      (should (equal (phony-rule-properties 'color grammar) '(:kind slot)))
+      (should (equal (phony-dictionary-entries 'color grammar)
+                     '(("red" . red) ("navy blue" . navy))))
+      (should (phony-rule-reachable-p 'color grammar))
+      (should-not (phony-rule-reachable-p 'hidden grammar)))))
 
 ;;; test.el ends here

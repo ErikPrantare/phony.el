@@ -1,3 +1,18 @@
+* Unreleased
+- Recognition engines are registered with ~phony-register-engine~ and
+  implement the generic functions ~phony-engine-export~,
+  ~phony-engine-write~, ~phony-engine-update-dictionaries~,
+  ~phony-engine-sync-active-rules~ and ~phony-engine-diagnostics~.
+  Talon is the first such engine; nothing changes for Talon users.
+- ~phony-engine.el~ gives engines a public model of the grammar.
+- ~phony-export-to~ writes the grammar for an engine to a path, without
+  ~phony-mode~, so it works under ~emacs -batch~.
+- Engines are told about active rules only when they change, and about
+  dictionaries only when those changed.
+- Engine diagnostics can be warnings, which do not stop the export.
+- Rules take ~:properties~, read with ~phony-rule-property~.
+- Rules are returned in definition order.
+
 * 4.1.0 [2026-12-01 Tue]
 - Added ~ordinal~ to phony-stdlib for ordinal numbers like "first",
   "fifth", "two hundred and fifth", and "thousand quadrillionth".

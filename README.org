@@ -37,6 +37,7 @@ With such a function defined, uttering "hello emacs" will display
   - [[#modules][Modules]]
   - [[#interface-rules][Interface rules]]
 - [[#evaluating-utterances][Evaluating utterances]]
+- [[#recognition-engines][Recognition engines]]
 - [[#experimental-features][Experimental features]]
   - [[#customizing-literal-and-token-normalization][Customizing literal and token normalization]]
 - [[#pre-defined-rulesets][Pre-defined rulesets]]
@@ -264,6 +265,20 @@ interactive procedure rules, and evaluate them in order.
 If the utterance comes from live speech recognition, use
 ~phony-evaluate-as-event~ instead.  That will ensure that undo history
 and keyboard macros work the same way they do as for other input.
+
+Rules take ~:properties~, a plist that a custom
+~phony-ast-evaluation-function~ or an engine reads with
+~phony-rule-property~.
+
+* Recognition engines
+:PROPERTIES:
+:CUSTOM_ID: recognition-engines
+:END:
+An engine is a symbol registered with ~phony-register-engine~ that
+specializes the ~phony-engine-~ generic functions on itself, reading
+the grammar with the functions in ~phony-engine.el~.  ~phony-export-to~
+writes the grammar for an engine without enabling ~phony-mode~, for
+example from ~emacs -batch~.
 
 * Experimental features
 :PROPERTIES:
