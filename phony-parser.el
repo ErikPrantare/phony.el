@@ -46,12 +46,19 @@
   step-function
   parses-cache
   wants-cache
+  steps-cache
   ;; Fresh cons is always unequal to the actual generation.
   (parses-generation (cons nil nil))
-  (wants-generation (cons nil nil)))
+  (wants-generation (cons nil nil))
+  (steps-generation (cons nil nil)))
 
 (defvar phony-parser--current-generation -1
-  "The current generation of parsing.  This is incremented each parse.")
+  "The current generation of parsing.
+This is incremented when what parsing depends on besides the utterance
+changes; see `phony-parser--environment'.")
+
+(defvar phony-parser--current-parse -1
+  "Counter incremented each parse.")
 
 (defvar phony-parser--empty-parser
   (phony-parser--make
@@ -75,8 +82,22 @@
   (phony-parser--parser-parses-cache parser))
 
 (defun phony-parser--step (parser item)
-  "Advance PARSER by one token ITEM and return the resulting parser."
-  (funcall (phony-parser--parser-step-function parser) item))
+  "Advance PARSER by one token ITEM and return the resulting parser.
+
+The result only depends on PARSER and ITEM, not on where ITEM is in the
+utterance, so it is cached for the current parse: the parsers of a rule
+used in several places are stepped once."
+  (unless (eql phony-parser--current-parse
+               (phony-parser--parser-steps-generation parser))
+    (setf (phony-parser--parser-steps-cache parser) nil
+          (phony-parser--parser-steps-generation parser)
+          phony-parser--current-parse))
+  (let ((cached (assoc item (phony-parser--parser-steps-cache parser))))
+    (if cached
+        (cdr cached)
+      (let ((next (funcall (phony-parser--parser-step-function parser) item)))
+        (push (cons item next) (phony-parser--parser-steps-cache parser))
+        next))))
 
 (defun phony-parser--wants (parser)
   "Return the next legal tokens of PARSER.
@@ -87,7 +108,7 @@ accepts any token."
                (phony-parser--parser-wants-generation parser))
     (let ((wants (funcall (phony-parser--parser-wants-function parser))))
       (setf (phony-parser--parser-wants-cache parser)
-            (seq-uniq wants))
+            (delete-dups (copy-sequence wants)))
       (setf (phony-parser--parser-wants-generation parser)
             phony-parser--current-generation)))
   (phony-parser--parser-wants-cache parser))
@@ -209,12 +230,25 @@ are run on subsequent tokens and their results collected."
        :step-function
        (lambda (item)
          (phony-parser--alternative
-          (seq-map
-           (lambda (parser) (phony-parser--step parser item))
-           parsers)))
+          (if (length< parsers phony-parser--filter-threshold)
+              (seq-map (lambda (parser) (phony-parser--step parser item)) parsers)
+            (let ((token (funcall phony-parser--literal-normalizer item)))
+              (seq-keep (lambda (parser)
+                          (when (phony-parser--wants-token-p parser token)
+                            (phony-parser--step parser item)))
+                        parsers)))))
        :wants-function
        (lambda ()
          (seq-mapcat #'phony-parser--wants parsers)))))))
+
+(defvar phony-parser--filter-threshold 4
+  "Alternatives of this many parsers step only those that want the token.")
+
+(defun phony-parser--wants-token-p (parser token)
+  "Return non-nil if PARSER may accept the normalized TOKEN next."
+  (let ((wants (phony-parser--wants parser)))
+    (or (memq phony-parser--wants-any-token wants)
+        (member token wants))))
 
 (defvar phony-parser--literal-normalizer #'identity
   "Function for normalizing tokens and literals.
@@ -664,6 +698,30 @@ length of ENTRIES."
            #'list
            (from-alternatives last-anchor)))))))))
 
+(defvar phony-parser--environment nil
+  "What the cached parses and wants of the last parse depended on.")
+
+(phony-ag--define-synthesized phony-parser--moded-rules (grammar)
+  "Return the rules of GRAMMAR that are not always active."
+  (seq-remove (lambda (rule) (memq 'global (phony--rule-modes rule)))
+              (phony--get-rules grammar)))
+
+(phony-ag--define-synthesized phony-parser--dictionaries (grammar)
+  "Return the dictionaries of GRAMMAR."
+  (seq-filter #'phony--dictionary-p (phony--get-rules grammar)))
+
+(defun phony-parser--environment (grammar)
+  "Return what parsing GRAMMAR depends on besides the utterance.
+Parsers cache their parses and wants until this changes: which rules
+with modes are active, the dictionaries' contents and the literal
+normalizer."
+  (list grammar
+        phony-parser--literal-normalizer
+        phony-parser--literal-normalizer-generation
+        (mapcar #'phony--dictionary-generation (phony-parser--dictionaries grammar))
+        (mapcar (lambda (rule) (and (phony--rule-active-p rule) t))
+                (phony-parser--moded-rules grammar))))
+
 (defun phony-parser--parse-utterance (utterance &optional grammar)
   "Parse UTTERANCE string into a list of possible parse results.
 
@@ -673,7 +731,11 @@ or not given.  GRAMMAR must be a finalized grammar.
 The parses are ordered from lowest cost to highest.  The cost is equal
 to the number of words parsed as free text."
   (setq grammar (or grammar phony--exported-grammar))
-  (cl-incf phony-parser--current-generation)
+  (let ((environment (phony-parser--environment grammar)))
+    (unless (equal environment phony-parser--environment)
+      (setq phony-parser--environment environment)
+      (cl-incf phony-parser--current-generation)))
+  (cl-incf phony-parser--current-parse)
   (thread-last
     (phony-parser--parse
      (phony-parser--parser grammar)
