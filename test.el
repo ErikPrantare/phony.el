@@ -1348,4 +1348,18 @@ If there is no parse, an error is thrown."
     (should (equal (phony-evaluate "alpha red echo blue delta red")
                    '((a red) (e blue) (d red))))))
 
+(ert-deftest phony-parse-cache-follows-redefined-normalizer ()
+  "Redefining the normalizer function takes effect on the next parse."
+  (phony-test
+    (defalias 'phony-test--normalizer #'identity)
+    (phony-experimental-set-parser-literal-normalizer 'phony-test--normalizer)
+    (phony-defun a "Alpha" 'a)
+    (phony-defun b "Bravo" 'b)
+    (phony-defun c "Charlie" 'c)
+    (phony-defun d "Delta" 'd)
+    (phony--export-all)
+    (should-error (phony-test--evaluate "alpha"))
+    (defalias 'phony-test--normalizer #'downcase)
+    (should (eq (phony-test--evaluate "alpha") 'a))))
+
 ;;; test.el ends here

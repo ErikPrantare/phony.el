@@ -214,6 +214,17 @@ are run on subsequent tokens and their results collected."
   "Return the empty parser."
   phony-parser--empty-parser)
 
+(defvar phony-parser--literal-normalizer #'identity
+  "Function for normalizing tokens and literals.
+
+Comparison is done on the normalized strings.")
+
+(defvar phony-parser--literal-normalizer-generation 0
+  "How many time `phony-parser--literal-normalizer' has been changed.")
+
+(defvar phony-parser--filter-threshold 4
+  "Alternatives of at least this many parsers only step those wanting a token.")
+
 (defun phony-parser--alternative (parsers)
   "Return a parser that tries each of PARSERS and collects all results."
   (let ((parsers (cl-remove-if #'phony-parser--empty-p parsers)))
@@ -241,22 +252,11 @@ are run on subsequent tokens and their results collected."
        (lambda ()
          (seq-mapcat #'phony-parser--wants parsers)))))))
 
-(defvar phony-parser--filter-threshold 4
-  "Alternatives of this many parsers step only those that want the token.")
-
 (defun phony-parser--wants-token-p (parser token)
   "Return non-nil if PARSER may accept the normalized TOKEN next."
   (let ((wants (phony-parser--wants parser)))
     (or (memq phony-parser--wants-any-token wants)
         (member token wants))))
-
-(defvar phony-parser--literal-normalizer #'identity
-  "Function for normalizing tokens and literals.
-
-Comparison is done on the normalized strings.")
-
-(defvar phony-parser--literal-normalizer-generation 0
-  "How many time `phony-parser--literal-normalizer' has been changed.")
 
 (defun phony-parser--accept (item)
   "Return a parser that only accepts ITEM.
@@ -698,7 +698,7 @@ length of ENTRIES."
            #'list
            (from-alternatives last-anchor)))))))))
 
-(defvar phony-parser--environment nil
+(defvar phony-parser--last-environment nil
   "What the cached parses and wants of the last parse depended on.")
 
 (phony-ag--define-synthesized phony-parser--moded-rules (grammar)
@@ -716,7 +716,7 @@ Parsers cache their parses and wants until this changes: which rules
 with modes are active, the dictionaries' contents and the literal
 normalizer."
   (list grammar
-        phony-parser--literal-normalizer
+        (indirect-function phony-parser--literal-normalizer)
         phony-parser--literal-normalizer-generation
         (mapcar #'phony--dictionary-generation (phony-parser--dictionaries grammar))
         (mapcar (lambda (rule) (and (phony--rule-active-p rule) t))
@@ -732,8 +732,8 @@ The parses are ordered from lowest cost to highest.  The cost is equal
 to the number of words parsed as free text."
   (setq grammar (or grammar phony--exported-grammar))
   (let ((environment (phony-parser--environment grammar)))
-    (unless (equal environment phony-parser--environment)
-      (setq phony-parser--environment environment)
+    (unless (equal environment phony-parser--last-environment)
+      (setq phony-parser--last-environment environment)
       (cl-incf phony-parser--current-generation)))
   (cl-incf phony-parser--current-parse)
   (thread-last
