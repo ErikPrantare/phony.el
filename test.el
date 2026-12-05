@@ -1094,4 +1094,34 @@ If there is no parse, an error is thrown."
   (should (equal (phony-stdlib--parse-number '(1 100 20 3 1000 4 100 50 6)) 123456))
   (should (equal (phony-stdlib--parse-number '(1 20 3 1000 4 50 6)) 123456)))
 
+(ert-deftest phony-parse-cache-follows-modes-and-dictionaries ()
+  "Parses cached across utterances see mode and dictionary changes."
+  (phony-test
+    (phony-define-dictionary color '(("red" . red)))
+    (phony-defun in-text "in text" :mode text-mode 'in-text)
+    (phony-defun paint ("paint" (c color)) c)
+    (phony--export-all)
+    (should (eq (phony-test--evaluate "paint red") 'red))
+    (should-error (phony-test--evaluate "in text"))
+    (with-temp-buffer
+      (text-mode)
+      (should (eq (phony-test--evaluate "in text") 'in-text)))
+    (should-error (phony-test--evaluate "in text"))
+    (should-error (phony-test--evaluate "paint blue"))
+    (phony-dictionary-put "blue" 'color 'blue)
+    (should (eq (phony-test--evaluate "paint blue") 'blue))))
+
+(ert-deftest phony-parse-shared-rule-in-many-alternatives ()
+  "A rule used by many alternatives still parses in each of them."
+  (phony-test
+    (phony-define-dictionary color '(("red" . red) ("blue" . blue)))
+    (phony-defun a ("alpha" (c color)) (list 'a c))
+    (phony-defun b ("bravo" (c color)) (list 'b c))
+    (phony-defun c ("charlie" (c color)) (list 'c c))
+    (phony-defun d ("delta" (c color)) (list 'd c))
+    (phony-defun e ("echo" (c color)) (list 'e c))
+    (phony--export-all)
+    (should (equal (phony-evaluate "alpha red echo blue delta red")
+                   '((a red) (e blue) (d red))))))
+
 ;;; test.el ends here
