@@ -52,8 +52,7 @@
 
 (defvar phony-parser--current-generation -1
   "The current generation of parsing.
-This is incremented when what parsing depends on besides the utterance
-changes; see `phony-parser--environment'.")
+Incremented when `phony-parser--environment' changes.")
 
 (defvar phony-parser--steps nil
   "During a parse, a hash table from parsers to alists (ITEM . NEXT).")
@@ -84,10 +83,8 @@ changes; see `phony-parser--environment'.")
 
 (defun phony-parser--step (parser item)
   "Advance PARSER by one token ITEM and return the resulting parser.
-
-The result only depends on PARSER and ITEM, not on where ITEM is in the
-utterance, so it is cached for the current parse: the parsers of a rule
-used in several places are stepped once."
+The result does not depend on where ITEM is, so it is cached for the
+current parse."
   (if-let* ((steps phony-parser--steps))
       (let ((cached (assoc item (gethash parser steps))))
         (if cached
@@ -714,9 +711,7 @@ length of ENTRIES."
 
 (defun phony-parser--environment (grammar)
   "Return what parsing GRAMMAR depends on besides the utterance.
-Parsers cache their parses and wants until this changes: which rules
-with modes are active, the dictionaries' contents and the literal
-normalizer."
+Cached parses and wants are kept until this changes."
   (list grammar
         (indirect-function phony-parser--literal-normalizer)
         (mapcar #'phony--dictionary-generation (phony-parser--dictionaries grammar))

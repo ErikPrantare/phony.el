@@ -1,7 +1,7 @@
 * Unreleased
-- Parsing is faster: alternatives only step parsers that want the next
-  word, steps are shared within a parse, and parses are cached across
-  utterances until active modes or dictionaries change.
+- Parsing is faster: alternatives skip parsers that cannot take the
+  next word, and parses are cached until the grammar, modes or
+  dictionaries change.
 
 * 4.1.0 [2026-12-01 Tue]
 - Added ~ordinal~ to phony-stdlib for ordinal numbers like "first",
