@@ -658,8 +658,14 @@ This function must be invoked every time a rule is declared."
                          "Remove rule: "
                          (hash-table-keys
                           (phony--grammar-rules phony--default-grammar))))))
-  (let ((grammar phony--default-grammar))
-    (remhash rule-name (phony--grammar-rules grammar))
+  (let ((grammar phony--default-grammar)
+        (rules (make-hash-table)))
+    ;; A new table, as `remhash' frees a slot that the next rule
+    ;; defined would take, out of definition order.
+    (maphash (lambda (name rule)
+               (unless (eq name rule-name) (puthash name rule rules)))
+             (phony--grammar-rules grammar))
+    (setf (phony--grammar-rules grammar) rules)
     (seq-doseq (open-rule (seq-filter
                            #'phony--open-rule-p
                            (phony--get-rules grammar)))
@@ -820,17 +826,20 @@ dictionaries."
 (defun phony--engine-export-dictionaries (grammar)
   "Send the reachable dictionaries of GRAMMAR changed since last sent.
 They go to the current engine's `phony-engine-update-dictionaries'."
-  (when-let* ((changed
-               (seq-filter
-                (lambda (dictionary)
-                  (not (eql (gethash (phony--dictionary-storage dictionary)
-                                     phony--sent-dictionary-generations)
-                            (phony--dictionary-generation dictionary))))
-                (thread-last
-                  (phony--get-rules grammar)
-                  (seq-filter #'phony--dictionary-p)
-                  (seq-filter #'phony--rule-reachable-p)))))
-    (phony--call-engine #'phony-engine-update-dictionaries grammar changed)
+  (let ((changed
+         (seq-filter
+          (lambda (dictionary)
+            (not (eql (gethash (phony--dictionary-storage dictionary)
+                               phony--sent-dictionary-generations)
+                      (phony--dictionary-generation dictionary))))
+          (thread-last
+            (phony--get-rules grammar)
+            (seq-filter #'phony--dictionary-p)
+            (seq-filter #'phony--rule-reachable-p)))))
+    ;; After an export the table is empty, and the engine hears even
+    ;; that there are no dictionaries.
+    (when (or changed (hash-table-empty-p phony--sent-dictionary-generations))
+      (phony--call-engine #'phony-engine-update-dictionaries grammar changed))
     (dolist (dictionary changed)
       (puthash (phony--dictionary-storage dictionary)
                (phony--dictionary-generation dictionary)
@@ -1148,11 +1157,8 @@ FEATURE, if non-nil, is required before any of them is called."
 (cl-defgeneric phony-engine-export (engine grammar)
   "Export the finalized GRAMMAR to ENGINE.
 This is called whenever the rules change while `phony-mode' is enabled,
-after `phony-engine-diagnostics' found no errors.")
-
-(cl-defmethod phony-engine-export ((_engine (eql nil)) _grammar)
-  "Export nothing when there is no engine."
-  nil)
+after `phony-engine-diagnostics' found no errors."
+  (ignore engine grammar))
 
 (cl-defgeneric phony-engine-write (engine grammar path)
   "Write the finalized GRAMMAR for ENGINE to PATH.
@@ -1166,11 +1172,28 @@ they were last sent: all of them after an export.  Use
 `phony-dictionary-alist' on their names for the entries."
   (ignore engine grammar dictionaries))
 
+(cl-defmethod phony-engine-update-dictionaries ((_engine (eql nil)) grammar _dictionaries)
+  "Write GRAMMAR's dictionaries to file for the obsolete `phony-export-function'."
+  (unless (eq phony-export-function #'ignore)
+    (phony--write-dictionaries-to-file grammar)))
+
 (cl-defgeneric phony-engine-sync-active-rules (engine grammar rules)
   "Tell ENGINE that RULES are the active rules of the finalized GRAMMAR.
 RULES are the reachable rules that are active now and are not always
 active.  This is called after an export and whenever that set changes."
   (ignore engine grammar rules))
+
+(cl-defmethod phony-engine-sync-active-rules ((_engine (eql nil)) _grammar rules)
+  "Write RULES to file for the obsolete `phony-export-function'."
+  (unless (eq phony-export-function #'ignore)
+    (phony--write-active-rules-to-file rules)))
+
+(defun phony--write-active-rules-to-file (rules)
+  "Write the external names of RULES to the active-rules file."
+  (mkdir (phony--output-directory) t)
+  (with-temp-file (phony--output-directory "active-rules")
+    (insert (mapconcat #'phony--rule-external-name rules "\n")
+            "\n")))
 
 (cl-defgeneric phony-engine-diagnostics (engine grammar)
   "Return a list of diagnostics ENGINE has for the finalized GRAMMAR.
@@ -1200,11 +1223,11 @@ naming the kind of problem, by default `phony-engine-diagnostic'."
         t)))
 
 (defun phony--call-engine (function &rest arguments)
-  "Call engine generic FUNCTION for `phony-recognition-engine' with ARGUMENTS."
+  "Call engine generic FUNCTION for `phony-recognition-engine' with ARGUMENTS.
+Do nothing for an unknown engine: `phony--export-all' warns about it."
   (let ((engine phony-recognition-engine))
-    (if (phony--require-engine engine)
-        (apply function engine arguments)
-      (display-warning 'phony (format "Invalid speech engine `%s'" engine)))))
+    (when (phony--require-engine engine)
+      (apply function engine arguments))))
 
 (defun phony--diagnostics (grammar engine)
   "Return the diagnostics of the finalized GRAMMAR, including ENGINE's."
@@ -1229,7 +1252,7 @@ it can run under `emacs -batch'.  Rules are written in definition
 order.  What PATH is, a file or a directory, is up to ENGINE: see
 `phony-engine-write'.  Warnings are displayed; errors in the grammar
 signal `phony--grammar-error' and nothing is written."
-  (unless (phony--require-engine engine)
+  (unless (and engine (phony--require-engine engine))
     (error "Invalid speech engine `%s'" engine))
   (let ((grammar (phony--finalize-grammar)))
     (when (phony--report-diagnostics (phony--diagnostics grammar engine))
@@ -1316,7 +1339,11 @@ If no rules are defined, this function does nothing."
                  "phony-export-function is obsolete, use `phony-recognition-engine' instead"))
               (setq phony--warned-about-deprecated-backend t)
               (funcall phony-export-function grammar))
-          (phony--call-engine #'phony-engine-export grammar))
+          (if (phony--require-engine phony-recognition-engine)
+              (phony-engine-export phony-recognition-engine grammar)
+            (display-warning
+             'phony
+             (format "Invalid speech engine `%s'" phony-recognition-engine))))
         (clrhash phony--sent-dictionary-generations)
         (setq phony--synced-active-rules 'unsynced)
         (phony--export-dictionaries grammar)

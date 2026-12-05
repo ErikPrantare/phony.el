@@ -223,7 +223,7 @@ This function creates .talon and .py files in the output directory."
               "        evaluate_lisp(expression)\n"))
 
     (with-temp-file (phony-talon--output-path "rules.py")
-      (insert "import talon\n\n"
+      (insert "import talon, os.path\n\n"
               "module = talon.Module()\n"
               ;; I heard you like escapes
               "def quote_string(str):\n"
@@ -255,6 +255,10 @@ This function creates .talon and .py files in the output directory."
               "\n"
               "talon.fs.watch('" (phony--output-directory "active-rules") "',\n"
               "        lambda x, y: update_active_tags())\n"
+              ;; Phony rewrites the file only when the active rules
+              ;; change, so read it when Talon starts.
+              "if os.path.isfile('" (phony--output-directory "active-rules") "'):\n"
+              "    update_active_tags()\n"
               "\n"
               "module.list(\"phony_disabled_rule\", desc=\"This cannot match\")\n")
       (seq-doseq (rule (seq-filter #'phony--rule-reachable-p rules))
@@ -293,7 +297,7 @@ symlinks them into ~/.talon/user/."
   (let ((phony-output-directory path))
     (phony-talon--generate-configuration grammar)
     (phony--write-dictionaries-to-file grammar)
-    (phony-talon--write-active-rules (phony--active-rules grammar))))
+    (phony--write-active-rules-to-file (phony--active-rules grammar))))
 
 (cl-defmethod phony-engine-update-dictionaries ((_engine (eql talon)) grammar _dictionaries)
   "Write all dictionaries of GRAMMAR, as Talon reads them from one file."
@@ -301,14 +305,7 @@ symlinks them into ~/.talon/user/."
 
 (cl-defmethod phony-engine-sync-active-rules ((_engine (eql talon)) _grammar rules)
   "Write RULES to the file Talon watches for active tags."
-  (phony-talon--write-active-rules rules))
-
-(defun phony-talon--write-active-rules (rules)
-  "Write the external names of RULES to the active-rules file."
-  (mkdir (phony--output-directory) t)
-  (with-temp-file (phony--output-directory "active-rules")
-    (insert (mapconcat #'phony--rule-external-name rules "\n")
-            "\n")))
+  (phony--write-active-rules-to-file rules))
 
 (provide 'phony-talon)
 ;;; phony-talon.el ends here

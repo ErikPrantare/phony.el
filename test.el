@@ -1153,6 +1153,53 @@ If there is no parse, an error is thrown."
     (phony-dictionary-put "y" 'unused 'y)
     (should (equal phony-test--engine-calls '((dictionaries (color)))))))
 
+(ert-deftest phony-engine-hears-of-no-dictionaries ()
+  "After an export the engine hears about dictionaries even if there are none."
+  (phony-test-with-engine
+    (phony-defun a "a" t)
+    (should (equal (car phony-test--engine-calls) '(dictionaries nil)))))
+
+(ert-deftest phony-engine-unknown-warns-once-per-export ()
+  "An unknown engine is reported by the export, not by every sync."
+  (phony-test-with-engine
+    (let ((phony-recognition-engine 'phony-test-no-such-engine)
+          (warnings 0))
+      (cl-letf (((symbol-function 'display-warning)
+                 (lambda (&rest _) (cl-incf warnings))))
+        (phony-define-dictionary color '(("red" . red)))
+        (phony-defun paint ("paint" color) (ignore color))
+        (setq warnings 0)
+        (phony--export-all)
+        (phony--sync-state)
+        (phony-dictionary-put "blue" 'color 'blue))
+      (should (= warnings 1)))))
+
+(ert-deftest phony-obsolete-export-function-still-writes-files ()
+  "With `phony-export-function' and no engine, dictionaries and active rules are written."
+  (phony-test
+    (let* ((phony-output-directory (make-temp-file "phony-output" t))
+           (phony-export-function #'ignore)
+           (phony--dictionary-export-function #'phony--engine-export-dictionaries)
+           (phony--sent-dictionary-generations (make-hash-table :test 'eq))
+           (phony--synced-active-rules 'unsynced)
+           (phony-recognition-engine nil))
+      (unwind-protect
+          (with-suppressed-warnings ((obsolete phony-export-function))
+            (setq phony-export-function #'always)
+            (phony-mode 1)
+            (phony-define-dictionary color '(("red" . red)))
+            (phony-defun paint ("paint" color) :mode text-mode (ignore color))
+            (with-temp-buffer
+              (text-mode)
+              (phony--sync-state))
+            (should (file-exists-p (phony--output-directory "dictionaries.json")))
+            (should (member "phony_paint"
+                            (with-temp-buffer
+                              (insert-file-contents (phony--output-directory "active-rules"))
+                              (split-string (buffer-string))))))
+        (phony-mode -1)
+        (delete-directory phony-output-directory t)))))
+
 (ert-deftest phony-engine-active-rules-sync-on-change ()
   "The engine hears about active rules only when they change."
   (phony-test-with-engine
@@ -1202,6 +1249,21 @@ If there is no parse, an error is thrown."
             (should (= timers (length timer-idle-list)))
             (should-not phony-mode))
         (delete-file file)))))
+
+(ert-deftest phony-export-to-refuses-no-engine ()
+  "`phony-export-to' needs an engine."
+  (phony-test
+    (phony-defun a "a" t)
+    (should-error (phony-export-to nil (make-temp-name "phony-export")))))
+
+(ert-deftest phony-rules-keep-definition-order-after-removal ()
+  "A rule defined after one was removed comes last."
+  (phony-test
+    (phony-defun a "a" t)
+    (phony-defun b "b" t)
+    (phony-remove-rule 'a)
+    (phony-defun c "c" t)
+    (should (equal (phony-grammar-rule-names (phony--finalize-grammar)) '(b c)))))
 
 (ert-deftest phony-export-to-refuses-errors ()
   "`phony-export-to' signals on grammar errors and writes nothing."
