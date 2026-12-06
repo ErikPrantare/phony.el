@@ -1,0 +1,13 @@
+* Goals
+A primary goal of phony is to enable sharing of grammars between
+users.  This constrains how features are developed.
+
+Grammars must be compatible with all speech recognition engines.  A
+rule cannot depend on engine-specific information or capabilities to
+work correctly.  Otherwise, the grammar ecosystem of phony would split
+into incompatible spheres.
+
+As a principle, a user should be able to import someone else's grammar
+without it impacting their interactive use unless explicitly opted
+into.  This is why, for example, modules imported by users are
+disabled by default.

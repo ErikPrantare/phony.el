@@ -1,0 +1,14 @@
+* Contributing
+This project does not take merge requests at the moment.  I write all
+the code in this repository myself, so that I can take into
+consideration the many subtleties of designing a domain-specific
+language.
+
+When opening an issue for a new feature, please provide the concrete
+use case for why you want the feature.  This provides context and can
+hint at alternative approaches for enabling your use case.
+
+If you have a reference implementation or fix for your issue, feel
+free to link it so it can be used as a point of reference.
+
+See also [[GOALS.org]] for the design principles guiding this project.
