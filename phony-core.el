@@ -51,6 +51,32 @@ representing the recognized utterance."
   :type 'function
   :group 'phony)
 
+(defcustom phony-export-function #'ignore
+  "Function to be used for exporting spoken rules."
+  ;; Using radio instead of choice did not display :tag
+  :type '(choice (function-item :tag "Talon exporter"
+                                phony-talon-export))
+  :tag "Phony Rule Exporter"
+  :risky t
+  :group 'phony)
+
+(make-obsolete-variable
+ 'phony-export-function
+ 'phony-recognition-engine
+ "2026-11-23")
+
+(defcustom phony-recognition-engine nil
+  "Which recognition engine to use.
+
+This is a symbol.  Allowed values are
+
+- The symbol `talon' for Talon, or
+- nil for no engine."
+  :type '(radio (const :tag "None" nil)
+                (const :tag "Talon" talon))
+  :risky t
+  :group 'phony)
+
 (simulacrum-define-event-type phony-command)
 
 (simulacrum-define-command phony--evaluate-ast-command (ast)
@@ -70,7 +96,7 @@ recognition backend."
         (phony-request-export)
         (keymap-global-set "<phony-command>" #'phony--evaluate-ast-command))
     (keymap-global-unset "<phony-command>" t)
-    (cancel-function-timers #'phony--sync-state)))
+    (cancel-function-timers #'phony--sync-active-rules)))
 
 ;;;###autoload
 (define-minor-mode phony-interactive-mode
@@ -786,28 +812,65 @@ the utterances."
          #'vector
          (mapcar #'car (phony--dictionary-mapping dictionary)))))
 
-;; TODO: Handle IO errors
-(defun phony--write-dictionaries-to-file (grammar)
-  "Write dictionaries in GRAMMAR to dictionaries.json.
+(cl-defgeneric phony--backend-sync-grammar (backend _grammar)
+  "Inform BACKEND about the structure of GRAMMAR."
+  (display-warning 'phony (format "Invalid backend `%s'" backend)))
 
-The speech recognition backend can read this file to register the
-dictionaries."
-  (mkdir (phony--output-directory) t)
-  (with-temp-file (phony--output-directory "dictionaries.json")
-    (json-insert
-     (mapcar #'phony--prepare-dictionary-for-serialization
-             (thread-last
-               (phony--get-rules grammar)
-               (seq-filter #'phony--dictionary-p)
-               (seq-filter #'phony--rule-reachable-p))))))
+(cl-defmethod phony--backend-sync-grammar ((_backend (eql nil)) _grammar)
+  "Do nothing."
+  (ignore))
 
-(defvar phony--dictionary-export-function #'phony--write-dictionaries-to-file
+(defun phony--sync-grammar (grammar)
+  "Inform the backend about the structure of GRAMMAR."
+  (phony--backend-sync-grammar
+   phony-recognition-engine grammar))
+
+(cl-defgeneric phony--backend-sync-dictionaries (backend _dictionaries)
+  "Inform BACKEND about the contents of DICTIONARIES."
+  (display-warning 'phony (format "Invalid backend `%s'" backend)))
+
+(cl-defmethod phony--backend-sync-dictionaries ((_backend (eql nil))
+                                                _dictionaries)
+  "Do nothing."
+  (ignore))
+
+(defun phony--sync-dictionaries (grammar)
+  "Inform the backend about contents of dictionaries in GRAMMAR."
+  (phony--backend-sync-dictionaries
+   ;; TODO: Remove this when phony-export-function has been removed.
+   (if (not (eq phony-export-function #'ignore))
+       'talon
+     phony-recognition-engine)
+   (seq-filter #'phony--dictionary-p (phony--get-rules grammar))))
+
+(cl-defgeneric phony--backend-sync-active-rules (backend _active-rules)
+  "Inform BACKEND that ACTIVE-RULES are the rules active."
+  (display-warning 'phony (format "Invalid backend `%s'" backend)))
+
+(cl-defmethod phony--backend-sync-active-rules ((_backend (eql nil))
+                                                _active-rules)
+  "Do nothing."
+  (ignore))
+
+(defun phony--sync-active-rules ()
+  "Inform the backend about which rules are currently active."
+  (let ((active-rules
+         (thread-last
+           (phony--get-rules phony--exported-grammar)
+           (seq-filter #'phony--rule-active-p)
+           (seq-filter #'phony--rule-reachable-p))))
+    (phony--backend-sync-active-rules
+     (if (not (eq phony-export-function #'ignore))
+         'talon
+       phony-recognition-engine)
+     active-rules)))
+
+;; TODO: Remove this
+(defvar phony--dictionary-export-function #'phony--sync-dictionaries
   "Function called to export dictionaries.")
 
 (defun phony--export-dictionaries (grammar)
   "Export dictionaries in GRAMMAR.
-
-If omitted or nil, GRAMMAR defaults to `phony--exported-grammar'.
 
 This function uses `phony--dictionary-export-function' for export."
   (setq grammar (or grammar phony--exported-grammar))
@@ -1070,32 +1133,6 @@ The error signalled is `phony--dependency-cycle'."
                    " -> "))))))
     nil))
 
-(defcustom phony-export-function #'ignore
-  "Function to be used for exporting spoken rules."
-  ;; Using radio instead of choice did not display :tag
-  :type '(choice (function-item :tag "Talon exporter"
-                                phony-talon-export))
-  :tag "Phony Rule Exporter"
-  :risky t
-  :group 'phony)
-
-(make-obsolete-variable
- 'phony-export-function
- 'phony-recognition-engine
- "2026-11-23")
-
-(defcustom phony-recognition-engine nil
-  "Which recognition engine to use.
-
-This is a symbol.  Allowed values are
-
-- The symbol `talon' for Talon, or
-- nil for no engine."
-  :type '(radio (const :tag "None" nil)
-                (const :tag "Talon" talon))
-  :risky t
-  :group 'phony)
-
 (defun phony--wrap-interactive-rules (grammar)
   "Modify GRAMMAR to wrap interactive rules in forwarding rules.
 
@@ -1165,8 +1202,8 @@ If no rules are defined, this function does nothing."
                     'phony (phony--diagnostic-message diagnostic)))
                  (display-warning
                   'phony "Grammar contains errors, not exporting"))
-        (cancel-function-timers #'phony--sync-state)
-        (run-with-idle-timer 0.1 t #'phony--sync-state)
+        (cancel-function-timers #'phony--sync-active-rules)
+        (run-with-idle-timer 0.1 t #'phony--sync-active-rules)
         (cond
          ((not (eq phony-export-function #'ignore))
           (unless phony--warned-about-deprecated-backend
@@ -1175,14 +1212,8 @@ If no rules are defined, this function does nothing."
              "phony-export-function is obsolete, use `phony-recognition-engine' instead"))
           (setq phony--warned-about-deprecated-backend t)
           (funcall phony-export-function grammar))
-         ((eq phony-recognition-engine 'talon)
-          (phony-talon-export grammar))
-         ((eq phony-recognition-engine nil)
-          (ignore))
-         (t (display-warning
-             'phony
-             (format "Invalid speech engine `%s'" phony-recognition-engine))))
-        (phony--export-dictionaries grammar)
+         (t (phony--sync-grammar grammar)))
+        (phony--sync-dictionaries grammar)
         (setq phony--exported-grammar grammar)))))
 
 (defun phony--debounce (f &rest args)
@@ -1468,20 +1499,6 @@ pattern tree."
 Whenever a module is defined with `phony-module', it is added to this
 dictionary."
   '())
-
-(defun phony--sync-state ()
-  "Export information about which rules are currently active."
-  ;; We must filter the enabled rules /before/ doing with-temp-file,
-  ;; as the temporary buffer may influence which rules are enabled.
-  (let ((active-rules
-         (thread-last
-           (phony--get-rules phony--exported-grammar)
-           (seq-filter #'phony--rule-active-p)
-           (seq-filter #'phony--rule-reachable-p)
-           (seq-remove #'phony--rule-always-active-p))))
-    (with-temp-file (phony--output-directory "active-rules")
-      (insert (mapconcat #'phony--rule-external-name active-rules "\n")
-              "\n"))))
 
 (defun phony--evaluate-ast (ast)
   "Evaluate AST constructed from an utterance.

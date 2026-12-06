@@ -64,7 +64,16 @@
 (require 'phony-stdlib)
 
 (autoload 'phony-experimental-mode "phony-experimental")
-(autoload 'phony-talon-export "phony-talon")
+
+;; When phony is installed through package.el, the talon autoloads are
+;; properly populated.  If however phony is loaded in a way that does
+;; not populate autoloads, we'll just have to require phony-talon
+;; eagerly.  We cannot manually mark the entries as autoload, because
+;; the cl-defmethod entries are inserted verbatim in the autoload
+;; file, and cannot be marked as autoloads.
+(unless (and (fboundp 'phony-talon-export)
+             (autoloadp (symbol-function 'phony-talon-export)))
+  (require 'phony-talon))
 
 (provide 'phony)
 ;;; phony.el ends here

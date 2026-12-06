@@ -265,6 +265,7 @@ This function creates .talon and .py files in the output directory."
         (phony-talon--insert-capture-preamble rule)
         (phony-talon--insert-python rule)))))
 
+;;;###autoload
 (defun phony-talon-export (grammar)
   "Generate Talon configuration for detecting utterances of GRAMMAR.
 
@@ -281,6 +282,38 @@ symlinks them into ~/.talon/user/."
         (make-symbolic-link (phony-talon--output-path)
                             link-path t)
       (warn "Path already exists and is not preexistent symlink: %S" link-path))))
+
+;;;###autoload
+(cl-defmethod phony--backend-sync-grammar ((_backend (eql 'talon)) grammar)
+  "Inform Talon about the structure of GRAMMAR."
+  (phony-talon-export grammar))
+
+;;;###autoload
+(cl-defmethod phony--backend-sync-active-rules ((_backend (eql 'talon))
+                                                active-rules)
+  "Inform Talon that ACTIVE-RULES are the rules active."
+  (with-temp-file (phony--output-directory "active-rules")
+    (insert (mapconcat #'phony--rule-external-name
+                       (seq-remove #'phony--rule-always-active-p active-rules)
+                       "\n")
+            "\n")))
+
+;; TODO: Handle IO errors
+(defun phony-talon--write-dictionaries-to-file (dictionaries)
+  "Write DICTIONARIES to dictionaries.json.
+
+Talon reads this file to update its view of DICTIONARIES."
+  (mkdir (phony--output-directory) t)
+  (with-temp-file (phony--output-directory "dictionaries.json")
+    (json-insert
+     (mapcar #'phony--prepare-dictionary-for-serialization
+             (seq-filter #'phony--rule-reachable-p dictionaries)))))
+
+;;;###autoload
+(cl-defmethod phony--backend-sync-dictionaries ((_backend (eql 'talon))
+                                                dictionaries)
+  "Inform Talon about the contents of DICTIONARIES."
+  (phony-talon--write-dictionaries-to-file dictionaries))
 
 (provide 'phony-talon)
 ;;; phony-talon.el ends here
