@@ -678,6 +678,21 @@ to the number of words parsed as free text."
     (phony-parser--parse
      (phony-parser--parser grammar)
      (string-split utterance))
+    ;; TODO: Consider adding ambiguity resolution priority rules
+    ;; 1. Explicit :priority (disambiguates between <prefix> `phrase'
+    ;;    and `phrase' <suffix> (perhaps we only need normal/override
+    ;;    priority enums)
+    ;; 2. Global cost
+    ;; 3. Fewest segments (larger compound commands over shorter ones)
+    ;; 4. Left-most maximal munch (so that 6 operates on same-shaped
+    ;;    matches)
+    ;; 5. User rules over library rules (less surprising than the
+    ;;    converse for users)
+    ;; 6. Recurse (left-most dfs? or, bfs?), skipping 2.  So that
+    ;;    submatches behave the same as global matches.
+    ;; For all of the above, we'd probably need work with the CST or
+    ;; some transformation thereof...  Anyways, let's not until we
+    ;; have concrete needs.
     (seq-sort-by #'cdr #'<)
     (mapcar #'car)))
 
