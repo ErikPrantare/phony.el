@@ -1028,6 +1028,14 @@ If there is no parse, an error is thrown."
     (should-error (phony-test--evaluate "abc abcd"))
     (should-error (phony-test--evaluate "abcd a abc"))))
 
+(ert-deftest phony-parser-ambiguous-fewer-commands-win ()
+  "Fewer commands in ambiguous utterance win."
+  (phony-test
+    (phony-defun one "1" 1)
+    (phony-defun three "1 1 1" 3)
+    (phony--export-all)
+    (should (= (phony-test--evaluate "1 1 1") 3))))
+
 (ert-deftest phony-talon-export ()
   "The talon exporter exports with correct syntax."
   (unless (executable-find "python")

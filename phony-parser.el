@@ -671,7 +671,8 @@ Rules are taken from GRAMMAR or `phony--exported-grammar' if it is nil
 or not given.  GRAMMAR must be a finalized grammar.
 
 The parses are ordered from lowest cost to highest.  The cost is equal
-to the number of words parsed as free text."
+to the number of words parsed as free text.  For parses of equal cost,
+ones parsing to fewer commands are ordered higher."
   (setq grammar (or grammar phony--exported-grammar))
   (cl-incf phony-parser--current-generation)
   (thread-last
@@ -682,8 +683,9 @@ to the number of words parsed as free text."
     ;; 1. Explicit :priority (disambiguates between <prefix> `phrase'
     ;;    and `phrase' <suffix> (perhaps we only need normal/override
     ;;    priority enums)
-    ;; 2. Global cost
+    ;; 2. Global cost (done)
     ;; 3. Fewest segments (larger compound commands over shorter ones)
+    ;;    (done)
     ;; 4. Left-most maximal munch (so that 6 operates on same-shaped
     ;;    matches)
     ;; 5. User rules over library rules (less surprising than the
@@ -693,7 +695,10 @@ to the number of words parsed as free text."
     ;; For all of the above, we'd probably need work with the CST or
     ;; some transformation thereof...  Anyways, let's not until we
     ;; have concrete needs.
-    (seq-sort-by #'cdr #'<)
+    (seq-sort (pcase-lambda (`(,tree1 . ,cost1) `(,tree2 . ,cost2))
+                ;; Emacs 30: value<
+                (version-list-< (list cost1 (length tree1))
+                                (list cost2 (length tree2)))))
     (mapcar #'car)))
 
 (provide 'phony-parser)

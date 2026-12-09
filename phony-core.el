@@ -1533,8 +1533,9 @@ containing the return values from evaluating the expressions.
 
 If the parsing of UTTERANCE is ambiguous, this function picks the parse
 containing the fewest number of free-text words.  If there are multiple
-parses with the same number of free-text words, an arbitrary parse is
-picked.
+parses with the same number of free-text words, the one parsing to the
+fewest amount of commands wins.  If there's still a tie, an arbitrary
+parse is picked.
 
 If there is no possible parse of UTTERANCE then nil is returned, or
 DEFAULT if it is provided.
