@@ -244,8 +244,6 @@
 (phony-define-dictionary my/letter :contributes-to (unmodified-key) :provides letter '(("air") ("boff") ("cap") ("clump") ("drum") ("each") ("fine") ("germsun") ("germyank") ("gust") ("harp") ("jury") ("look") ("made") ("maymay") ("moemoe") ("near") ("oiloil") ("ox") ("pat") ("plex") ("quench") ("rip") ("sit") ("sun") ("trap") ("usha") ("vest") ("whale") ("yank") ("zip")))
 (phony-defun my/location ("location") :interactive nil :contributes-to (cursorfree-modifier) (ignore))
 (phony-defun my/lock-screen ("lock screen") :interactive t (ignore))
-(phony-define-interface my/lol :default my/lasd)
-(phony-defun my/lol2 ("hoj" (_ my/lol)) :interactive t (ignore))
 (phony-defun my/mail-open-inbox ("read mail") :interactive t (ignore))
 (phony-defun my/move-mouse ("mouse" (direction my/direction) (pixels number)) :interactive t (ignore direction pixels))
 (phony-define-dictionary my/non-alphanumeric-character :provides non-alphanumeric-character '(("amper") ("angle") ("approximate") ("backer") ("bang") ("brace") ("caret") ("cash") ("comma") ("dash") ("dotter") ("drip") ("dubber") ("equal") ("fronter") ("grave") ("greater than") ("hash") ("less than") ("minus") ("paragraph") ("paren") ("percent") ("pipe") ("plus") ("pound") ("question") ("quote") ("right angle") ("right brace") ("right paren") ("right square") ("semmer") ("square") ("stack") ("star") ("swirl") ("tilde") ("underscore")))

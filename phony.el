@@ -4,7 +4,7 @@
 
 ;; Author: Erik Präntare <erik@prantare.xyz>
 ;; Keywords: convenience
-;; Version: 4.1.0
+;; Version: 4.2.0
 ;; Homepage: https://github.com/ErikPrantare/phony.el
 ;; Package-Requires: ((emacs "29.1") (simulacrum "2.0.0"))
 ;; Created: 13 Jul 2024
@@ -64,7 +64,16 @@
 (require 'phony-stdlib)
 
 (autoload 'phony-experimental-mode "phony-experimental")
-(autoload 'phony-talon-export "phony-talon")
+
+;; When phony is installed through package.el, the talon autoloads are
+;; properly populated.  If however phony is loaded in a way that does
+;; not populate autoloads, we'll just have to require phony-talon
+;; eagerly.  We cannot manually mark the entries as autoload, because
+;; the cl-defmethod entries are inserted verbatim in the autoload
+;; file, and cannot be marked as autoloads.
+(unless (and (fboundp 'phony-talon-export)
+             (autoloadp (symbol-function 'phony-talon-export)))
+  (require 'phony-talon))
 
 (provide 'phony)
 ;;; phony.el ends here
